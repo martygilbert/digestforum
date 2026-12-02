@@ -1,0 +1,54 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template mod_digestforum/recurrence_info
+
+    Shows the recurrence schedule of a discussion's first post, with edit and cancel links.
+
+    Classes required for JS:
+    * none
+
+    Data attributes required for JS:
+    * none
+
+    Context variables required for this template:
+    * summary - Text describing the schedule.
+    * paused - Whether the forum currently does not allow recurring posts.
+    * editurl - Optional URL to edit the schedule.
+    * cancelurl - Optional URL to cancel the schedule.
+
+    Example context (json):
+    {
+        "summary": "This post repeats in the digest every 2 days. Repeats left: 3. Next: digest of Friday, 4 December 2026. Last: digest of Wednesday, 9 December 2026.",
+        "paused": false,
+        "editurl": "#",
+        "cancelurl": "#"
+    }
+}}
+<div class="digestforum-recurrence alert alert-info d-flex flex-wrap align-items-center gap-2" role="status">
+    <span class="me-auto">
+        {{#pix}} i/reload, core {{/pix}}
+        {{summary}}
+        {{#paused}}<br><strong>{{#str}} recurrencepaused, mod_digestforum {{/str}}</strong>{{/paused}}
+    </span>
+    {{#editurl}}
+        <a class="btn btn-secondary btn-sm" href="{{editurl}}">{{#str}} recurrenceedit, mod_digestforum {{/str}}</a>
+    {{/editurl}}
+    {{#cancelurl}}
+        <a class="btn btn-secondary btn-sm" href="{{cancelurl}}">{{#str}} recurrencecancel, mod_digestforum {{/str}}</a>
+    {{/cancelurl}}
+</div>

@@ -47,6 +47,10 @@ class restore_digestforum_activity_structure_step extends restore_activity_struc
                 '/activity/digestforum/discussions/discussion/discussion_subs/discussion_sub',
             );
             $paths[] = new restore_path_element(
+                'digestforum_recurrence',
+                '/activity/digestforum/discussions/discussion/recurrences/recurrence',
+            );
+            $paths[] = new restore_path_element(
                 'digestforum_rating',
                 '/activity/digestforum/discussions/discussion/posts/post/ratings/rating',
             );
@@ -249,6 +253,37 @@ class restore_digestforum_activity_structure_step extends restore_activity_struc
 
         $newitemid = $DB->insert_record('digestforum_discussion_subs', $data);
         $this->set_mapping('digestforum_discussion_sub', $oldid, $newitemid, true);
+    }
+
+    /**
+     * Restore a recurring post schedule.
+     *
+     * Repeats that fall in the past are skipped rather than sent straight away, so restoring an old course does
+     * not re-send its posts. The number of repeats left is kept.
+     *
+     * @param array|object $data The backed up data
+     */
+    protected function process_digestforum_recurrence($data) {
+        global $DB;
+
+        $data = (object)$data;
+
+        $data->discussionid = $this->get_new_parentid('digestforum_discussion');
+        $data->userid = $this->get_mappingid('user', $data->userid);
+        $data->usermodified = $this->get_mappingid('user', $data->usermodified) ?: $data->userid;
+        $data->nextrun = $this->apply_date_offset($data->nextrun);
+
+        if (empty($data->userid) || empty($data->repeatsleft) || $data->repeatsleft <= 0) {
+            // Older backups have an end date instead of a repeat count; those schedules are not restored.
+            return;
+        }
+        $now = time();
+        if ($data->nextrun <= $now) {
+            $step = max(1, (int) $data->intervaldays) * DAYSECS;
+            $data->nextrun += (intdiv($now - $data->nextrun, $step) + 1) * $step;
+        }
+
+        $DB->insert_record('digestforum_recurrences', $data);
     }
 
     /**

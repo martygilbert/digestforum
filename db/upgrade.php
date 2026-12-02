@@ -207,5 +207,76 @@ function xmldb_digestforum_upgrade($oldversion) {
         upgrade_mod_savepoint(true, 2026110402, 'digestforum');
     }
 
+    if ($oldversion < 2026120200) {
+        // Recurring posts (DF-25): per-forum switch and the recurrence schedule table.
+        $table = new xmldb_table('digestforum');
+        $field = new xmldb_field('allowrecurring', XMLDB_TYPE_INTEGER, '1', null, XMLDB_NOTNULL, null, '1', 'showimmediately');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        if (!$dbman->table_exists('digestforum_recurrences')) {
+            $dbman->install_one_table_from_xmldb_file(__DIR__ . '/install.xml', 'digestforum_recurrences');
+        }
+
+        // Forum savepoint reached.
+        upgrade_mod_savepoint(true, 2026120200, 'digestforum');
+    }
+
+    if ($oldversion < 2026120201) {
+        // Recurring posts (DF-25): per-forum minimum interval. 0 means use the site minimum.
+        $table = new xmldb_table('digestforum');
+        $field = new xmldb_field('recurringmininterval', XMLDB_TYPE_INTEGER, '4', null, XMLDB_NOTNULL, null, '0', 'allowrecurring');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        // Forum savepoint reached.
+        upgrade_mod_savepoint(true, 2026120201, 'digestforum');
+    }
+
+    if ($oldversion < 2026120202) {
+        // Recurring posts (DF-25): a number of repeats replaces the end date, with a per-forum maximum.
+        $table = new xmldb_table('digestforum');
+        $field = new xmldb_field(
+            'recurringmaxrepeats',
+            XMLDB_TYPE_INTEGER,
+            '4',
+            null,
+            XMLDB_NOTNULL,
+            null,
+            '0',
+            'recurringmininterval'
+        );
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $table = new xmldb_table('digestforum_recurrences');
+        $field = new xmldb_field('repeatsleft', XMLDB_TYPE_INTEGER, '4', null, XMLDB_NOTNULL, null, '0', 'nextrun');
+        if (!$dbman->field_exists($table, $field)) {
+            $dbman->add_field($table, $field);
+        }
+
+        $enddate = new xmldb_field('enddate');
+        if ($dbman->field_exists($table, $enddate)) {
+            // Convert each end date into the number of repeats that fit before it.
+            $recurrences = $DB->get_recordset('digestforum_recurrences', null, '', 'id, nextrun, intervaldays, enddate');
+            foreach ($recurrences as $recurrence) {
+                $step = max(1, (int) $recurrence->intervaldays) * DAYSECS;
+                $repeats = $recurrence->enddate >= $recurrence->nextrun
+                    ? intdiv($recurrence->enddate - $recurrence->nextrun, $step) + 1
+                    : 0;
+                $DB->set_field('digestforum_recurrences', 'repeatsleft', min($repeats, 20), ['id' => $recurrence->id]);
+            }
+            $recurrences->close();
+            $DB->delete_records('digestforum_recurrences', ['repeatsleft' => 0]);
+            $dbman->drop_field($table, $enddate);
+        }
+
+        // Forum savepoint reached.
+        upgrade_mod_savepoint(true, 2026120202, 'digestforum');
+    }
+
     return true;
 }

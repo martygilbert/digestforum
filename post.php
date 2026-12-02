@@ -1035,6 +1035,16 @@ if ($mformpost->is_cancelled()) {
                 $event->add_record_snapshot('digestforum_discussions', $discussion);
                 $event->trigger();
 
+                if (!empty($fromform->recurenabled) && \mod_digestforum\recurrence::can_schedule($digestforum->id, $modcontext)) {
+                    \mod_digestforum\recurrence::create(
+                        $discussion->id,
+                        (int) $fromform->recurinterval,
+                        (int) $fromform->recurrepeats,
+                        \mod_digestforum\recurrence::get_start_time((int) ($discussion->timestart ?? 0)),
+                        $USER->id
+                    );
+                }
+
                 if ($fromform->mailnow) {
                     $message .= get_string("postmailnow", "digestforum");
                 } else {

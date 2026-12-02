@@ -621,7 +621,8 @@ function digestforum_print_recent_activity($course, $viewfullnames, $timestart) 
                                               f.trackingtype, f.rsstype, f.rssarticles, f.timemodified, f.warnafter, f.blockafter,
                                               f.blockperiod, f.completiondiscussions, f.completionreplies, f.completionposts,
                                               f.displaywordcount, f.lockdiscussionafter, f.grade_digestforum_notify,
-                                              f.showimmediately,
+                                              f.showimmediately, f.allowrecurring, f.recurringmininterval,
+                                              f.recurringmaxrepeats,
                                               d.name AS discussionname, d.firstpost, d.userid AS discussionstarter,
                                               d.assessed AS discussionassessed, d.timemodified, d.usermodified, d.digestforum,
                                               d.groupid,
@@ -717,6 +718,9 @@ function digestforum_print_recent_activity($course, $viewfullnames, $timestart) 
                 'lockdiscussionafter' => $post->lockdiscussionafter,
                 'grade_digestforum_notify' => $post->grade_digestforum_notify,
                 'showimmediately' => $post->showimmediately,
+                'allowrecurring' => $post->allowrecurring,
+                'recurringmininterval' => $post->recurringmininterval,
+                'recurringmaxrepeats' => $post->recurringmaxrepeats,
             ];
             // Build the digestforum entity from the factory.
             $digestforumentity = $entityfactory->get_digestforum_from_stdclass(
@@ -3302,6 +3306,7 @@ function digestforum_delete_discussion($discussion, $fulldelete, $course, $cm, $
 
     // Discussion subscriptions must be removed before discussions because of key constraints.
     $DB->delete_records('digestforum_discussion_subs', ['discussion' => $discussion->id]);
+    \mod_digestforum\recurrence::delete_for_discussion($discussion->id);
     if (!$DB->delete_records("digestforum_discussions", ["id" => $discussion->id])) {
         $result = false;
     }
@@ -5254,6 +5259,9 @@ function digestforum_reset_userdata($data) {
 
         // Remove posts from queue.
         $DB->delete_records_select('digestforum_queue', "discussionid IN ($discussionssql)", $params);
+
+        // Remove recurring post schedules.
+        $DB->delete_records_select('digestforum_recurrences', "discussionid IN ($discussionssql)", $params);
 
         // All posts - initial posts must be kept in single simple discussion digestforums.
         // First all children.

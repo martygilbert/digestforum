@@ -80,6 +80,16 @@ class cron_task extends \core\task\scheduled_task {
     protected $adhocdata = [];
 
     /**
+     * @var int|null Time to stamp digest queue entries with. Null uses each post's creation time.
+     */
+    protected $queuetime = null;
+
+    /**
+     * @var bool Skip users who subscribed to a discussion after the post was created.
+     */
+    protected $skiplatesubscribers = true;
+
+    /**
      * Get a descriptive name for this task (shown to admins).
      *
      * @return string
@@ -481,7 +491,7 @@ class cron_task extends \core\task\scheduled_task {
 
                     foreach ($postids as $postid) {
                         $post = $this->posts[$postid];
-                        if ($subscriptiontime) {
+                        if ($subscriptiontime && $this->skiplatesubscribers) {
                             // Skip posts if the user subscribed to the discussion after it was created.
                             $subscribedafter = isset($subscriptiontime[$post->discussion]);
                             $subscribedafter = $subscribedafter && ($subscriptiontime[$post->discussion] > $post->created);
@@ -498,7 +508,7 @@ class cron_task extends \core\task\scheduled_task {
                                 'userid' => $user->id,
                                 'discussionid' => $discussion->id,
                                 'postid' => $post->id,
-                                'timemodified' => $post->created,
+                                'timemodified' => $this->queuetime ?? $post->created,
                             ];
                             unset($poststructure[$courseid][$digestforumid][$discussionid][$postid]);
                             continue;
