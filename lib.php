@@ -3891,15 +3891,22 @@ function digestforum_user_can_see_timed_discussion($discussion, $user, $context)
  * @param object $discussion
  * @param object $cm
  * @param object $context
+ * @param object|null $user The user to check, or null for the current user
  * @return boolean returns true if they can view post, false otherwise
  */
-function digestforum_user_can_see_group_discussion($discussion, $cm, $context) {
+function digestforum_user_can_see_group_discussion($discussion, $cm, $context, $user = null) {
+    global $USER;
+
+    if (empty($user) || empty($user->id)) {
+        $user = $USER;
+    }
 
     // If it's a grouped discussion, make sure the user is a member.
     if ($discussion->groupid > 0) {
         $groupmode = groups_get_activity_groupmode($cm);
         if ($groupmode == SEPARATEGROUPS) {
-            return groups_is_member($discussion->groupid) || has_capability('moodle/site:accessallgroups', $context);
+            return groups_is_member($discussion->groupid, $user->id)
+                || has_capability('moodle/site:accessallgroups', $context, $user);
         }
     }
 
@@ -3939,7 +3946,7 @@ function digestforum_user_can_see_discussion($digestforum, $discussion, $context
         throw new \moodle_exception('invalidcoursemodule');
     }
 
-    if (!has_capability('mod/digestforum:viewdiscussion', $context)) {
+    if (!has_capability('mod/digestforum:viewdiscussion', $context, $user)) {
         return false;
     }
 
@@ -3947,7 +3954,7 @@ function digestforum_user_can_see_discussion($digestforum, $discussion, $context
         return false;
     }
 
-    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $context)) {
+    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $context, $user)) {
         return false;
     }
 
@@ -4017,12 +4024,13 @@ function digestforum_user_can_see_post($digestforum, $discussion, $post, $user =
         !$canviewdiscussion && !has_all_capabilities(
             ['moodle/user:viewdetails', 'moodle/user:readuserposts'],
             context_user::instance($post->userid),
+            $user
         )
     ) {
         return false;
     }
 
-    if (!digestforum_post_is_visible_privately($post, $cm)) {
+    if (!digestforum_post_is_visible_privately($post, $cm, $user)) {
         return false;
     }
 
@@ -4040,7 +4048,7 @@ function digestforum_user_can_see_post($digestforum, $discussion, $post, $user =
         return false;
     }
 
-    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $modcontext)) {
+    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $modcontext, $user)) {
         return false;
     }
 
@@ -6805,10 +6813,15 @@ function mod_digestforum_get_completion_active_rule_descriptions($cm) {
  *
  * @param   stdClass    $post   The post to check.
  * @param   cm_info     $cm     The context module instance.
+ * @param   stdClass|null $user The user to check, or null for the current user.
  * @return  bool                Whether the post is visible in terms of private reply configuration.
  */
-function digestforum_post_is_visible_privately($post, $cm) {
+function digestforum_post_is_visible_privately($post, $cm, $user = null) {
     global $USER;
+
+    if (empty($user) || empty($user->id)) {
+        $user = $USER;
+    }
 
     if (!empty($post->privatereplyto)) {
         // Allow the user to see the private reply if:
@@ -6816,9 +6829,9 @@ function digestforum_post_is_visible_privately($post, $cm) {
         // * they are the author; or
         // * they are the intended recipient.
         $cansee = false;
-        $cansee = $cansee || ($post->userid == $USER->id);
-        $cansee = $cansee || ($post->privatereplyto == $USER->id);
-        $cansee = $cansee || has_capability('mod/digestforum:readprivatereplies', context_module::instance($cm->id));
+        $cansee = $cansee || ($post->userid == $user->id);
+        $cansee = $cansee || ($post->privatereplyto == $user->id);
+        $cansee = $cansee || has_capability('mod/digestforum:readprivatereplies', context_module::instance($cm->id), $user);
         return $cansee;
     }
 

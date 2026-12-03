@@ -219,12 +219,76 @@ final class borrowed_files_test extends \advanced_testcase {
             "{$CFG->wwwroot}/pluginfile.php?file={$path}",
             "{$CFG->wwwroot}/tokenpluginfile.php?token=abcdef&amp;file={$path}&amp;forcedownload=1",
             preg_replace('~^https?:~', $other, $this->source_url()),
+            str_replace('%20', ' ', $this->source_url()),
         ];
         foreach ($links as $link) {
             $text = borrowed_files::adopt("<img src=\"{$link}\">", $this->context, $post->id, $this->teacher->id);
             $this->assertEquals('<img src="@@PLUGINFILE@@/thank%20you.jpg">', $text, $link);
         }
+
+        // Single quotes, and an unencoded space followed by a query string.
+        $link = str_replace('%20', ' ', $this->source_url()) . '?forcedownload=1';
+        $text = borrowed_files::adopt("<a href='{$link}'>Poster</a>", $this->context, $post->id, $this->teacher->id);
+        $this->assertEquals("<a href='@@PLUGINFILE@@/thank%20you.jpg'>Poster</a>", $text);
+
+        // Outside quotes a space ends the link, as in plain text.
+        $text = 'See ' . $this->source_url() . ' for the poster.';
+        $this->assertEquals(
+            'See @@PLUGINFILE@@/thank%20you.jpg for the poster.',
+            borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id)
+        );
+
         $this->assertCount(1, $this->post_files($post->id));
+    }
+
+    /**
+     * Group and private reply rules are applied to the given user, not whoever is logged in, as when the repair
+     * script runs as an admin on behalf of each post's author.
+     */
+    public function test_access_checked_for_given_user(): void {
+        global $DB;
+        $generator = $this->getDataGenerator();
+        $forumgen = $generator->get_plugin_generator('mod_digestforum');
+        $forum = $generator->create_module('digestforum', ['course' => $this->course->id, 'groupmode' => SEPARATEGROUPS]);
+        $context = \context_module::instance($forum->cmid);
+        $groupa = $generator->create_group(['courseid' => $this->course->id]);
+        $groupb = $generator->create_group(['courseid' => $this->course->id]);
+        $author = $generator->create_and_enrol($this->course, 'student');
+        $other = $generator->create_and_enrol($this->course, 'student');
+        $generator->create_group_member(['groupid' => $groupa->id, 'userid' => $author->id]);
+        $generator->create_group_member(['groupid' => $groupb->id, 'userid' => $other->id]);
+
+        // A post in group B, and a private reply in group A addressed to someone else.
+        $discussionb = $forumgen->create_discussion([
+            'course' => $this->course->id, 'digestforum' => $forum->id, 'userid' => $this->teacher->id,
+            'groupid' => $groupb->id,
+        ]);
+        $discussiona = $forumgen->create_discussion([
+            'course' => $this->course->id, 'digestforum' => $forum->id, 'userid' => $this->teacher->id,
+            'groupid' => $groupa->id,
+        ]);
+        $groupbpost = $DB->get_field('digestforum_discussions', 'firstpost', ['id' => $discussionb->id]);
+        $private = $forumgen->create_post([
+            'discussion' => $discussiona->id, 'parent' => $discussiona->firstpost, 'userid' => $this->teacher->id,
+            'privatereplyto' => $other->id,
+        ]);
+        $public = $DB->get_field('digestforum_discussions', 'firstpost', ['id' => $discussiona->id]);
+        foreach ([$groupbpost, $private->id, $public] as $postid) {
+            $this->add_file($context, $postid, "post{$postid}.jpg", "FILE{$postid}");
+        }
+
+        // The admin can see everything, but the author cannot see group B or the private reply.
+        $this->setAdminUser();
+        $url = fn(int $postid): string => \moodle_url::make_pluginfile_url(
+            $context->id, 'mod_digestforum', 'post', $postid, '/', "post{$postid}.jpg"
+        )->out(false);
+        $expected = [$groupbpost => borrowed_files::DENIED, $private->id => borrowed_files::DENIED,
+            $public => borrowed_files::COPIED];
+        foreach ($expected as $postid => $status) {
+            $report = [];
+            borrowed_files::adopt('<img src="' . $url($postid) . '">', $context, 999999, $author->id, true, $report);
+            $this->assertEquals($status, $report[0]['status'], "Post {$postid}");
+        }
     }
 
     /**

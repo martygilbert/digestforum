@@ -68,7 +68,8 @@ class borrowed_files {
         return preg_replace_callback(
             self::get_pattern(),
             function (array $m) use ($context, $postid, $userid, $dryrun, &$report, &$done): string {
-                $url = $m[0];
+                $quote = $m['quote'] ?? '';
+                $url = substr($m[0], strlen($quote));
                 if (!isset($done[$url])) {
                     $done[$url] = self::adopt_one(
                         (int) $m['context'],
@@ -82,7 +83,7 @@ class borrowed_files {
                     $report[] = ['url' => $url] + $done[$url];
                 }
                 $result = $done[$url];
-                return $result['filename'] === null ? $url : '@@PLUGINFILE@@/' . rawurlencode($result['filename']);
+                return $quote . ($result['filename'] === null ? $url : '@@PLUGINFILE@@/' . rawurlencode($result['filename']));
             },
             $text
         );
@@ -115,7 +116,9 @@ class borrowed_files {
      * The pattern matching links to files in any digestforum post on this site.
      *
      * Matches pluginfile.php and tokenpluginfile.php links, with or without slash arguments, over http or https.
-     * Any query string is matched too, so that it is dropped along with the link.
+     * Any query string is matched too, so that it is dropped along with the link. A link in quotes, as in an HTML
+     * attribute, runs to the closing quote, so a filename may contain unencoded spaces; the opening quote is captured
+     * as 'quote' and must be put back.
      *
      * @return string
      */
@@ -124,8 +127,9 @@ class borrowed_files {
 
         $root = preg_quote(preg_replace('~^https?://~i', '', rtrim($CFG->wwwroot, '/')), '~');
         $script = '(?:pluginfile\.php(?:\?file=)?|tokenpluginfile\.php(?:/[0-9a-f]+|\?token=[0-9a-f]+(?:&amp;|&)file=))';
-        return '~https?://' . $root . '/' . $script .
-            '/(?<context>\d+)/mod_digestforum/post/(?<item>\d+)(?<path>/[^"\'\s<>?#&]+)(?:[?&][^"\'\s<>#]*)?~i';
+        return '~(?<quote>["\'])?https?://' . $root . '/' . $script .
+            '/(?<context>\d+)/mod_digestforum/post/(?<item>\d+)' .
+            '(?<path>/(?(quote)[^"\'<>?#&]+|[^"\'\s<>?#&]+))(?:[?&](?(quote)[^"\'<>#]*|[^"\'\s<>#]*))?~i';
     }
 
     /**
