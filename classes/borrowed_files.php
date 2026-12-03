@@ -120,6 +120,11 @@ class borrowed_files {
      * attribute, runs to the closing quote, so a filename may contain unencoded spaces; the opening quote is captured
      * as 'quote' and must be put back.
      *
+     * A link must start on its own: at the start of the text, or after whitespace, a quote, '(' or '>'. This leaves
+     * alone a site link embedded in another URL, such as an external link's ?next= parameter. Outside quotes a link
+     * also ends at '(' or ')', so a Markdown image's closing bracket is not taken as part of the filename; Moodle
+     * always encodes brackets in file URLs.
+     *
      * @return string
      */
     protected static function get_pattern(): string {
@@ -127,9 +132,9 @@ class borrowed_files {
 
         $root = preg_quote(preg_replace('~^https?://~i', '', rtrim($CFG->wwwroot, '/')), '~');
         $script = '(?:pluginfile\.php(?:\?file=)?|tokenpluginfile\.php(?:/[0-9a-f]+|\?token=[0-9a-f]+(?:&amp;|&)file=))';
-        return '~(?<quote>["\'])?https?://' . $root . '/' . $script .
+        return '~(?<quote>["\'])?(?<![^\s"\'(>])https?://' . $root . '/' . $script .
             '/(?<context>\d+)/mod_digestforum/post/(?<item>\d+)' .
-            '(?<path>/(?(quote)[^"\'<>?#&]+|[^"\'\s<>?#&]+))(?:[?&](?(quote)[^"\'<>#]*|[^"\'\s<>#]*))?~i';
+            '(?<path>/(?(quote)[^"\'<>?#&]+|[^"\'\s<>?#&()]+))(?:[?&](?(quote)[^"\'<>#]*|[^"\'\s<>#()]*))?~i';
     }
 
     /**

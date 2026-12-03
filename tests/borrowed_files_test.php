@@ -213,8 +213,20 @@ final class borrowed_files_test extends \advanced_testcase {
         $other = preg_match('~^https:~', $CFG->wwwroot) ? 'http:' : 'https:';
         $path = "/{$this->context->id}/mod_digestforum/post/{$this->source->id}/thank%20you.jpg";
 
+        // A token link exactly as a digest email contains it, as when an image is copied from a digest.
+        $tokenlink = file_rewrite_pluginfile_urls(
+            '@@PLUGINFILE@@/thank%20you.jpg',
+            'pluginfile.php',
+            $this->context->id,
+            'mod_digestforum',
+            'post',
+            $this->source->id,
+            ['includetoken' => true]
+        );
+        $this->assertStringContainsString('/tokenpluginfile.php/', $tokenlink);
+
         $links = [
-            $this->source_url('tokenpluginfile.php/0123456789abcdef0123456789abcdef'),
+            $tokenlink,
             $this->source_url() . '?forcedownload=1',
             "{$CFG->wwwroot}/pluginfile.php?file={$path}",
             "{$CFG->wwwroot}/tokenpluginfile.php?token=abcdef&amp;file={$path}&amp;forcedownload=1",
@@ -235,6 +247,13 @@ final class borrowed_files_test extends \advanced_testcase {
         $text = 'See ' . $this->source_url() . ' for the poster.';
         $this->assertEquals(
             'See @@PLUGINFILE@@/thank%20you.jpg for the poster.',
+            borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id)
+        );
+
+        // A Markdown image: the closing bracket is not part of the filename.
+        $text = '![Poster](' . $this->source_url() . ') and more';
+        $this->assertEquals(
+            '![Poster](@@PLUGINFILE@@/thank%20you.jpg) and more',
             borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id)
         );
 
@@ -315,6 +334,17 @@ final class borrowed_files_test extends \advanced_testcase {
         foreach ($links as $link) {
             $text = "<img src=\"{$link}\">";
             $this->assertEquals($text, borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id), $link);
+        }
+
+        // A site link inside another URL, such as an external link's return address, is part of that URL.
+        $nested = 'https://external.example.org/?next=' . $this->source_url();
+        $texts = [
+            "<a href=\"{$nested}\">Go</a>",
+            "Go to {$nested} now",
+            'https://x.example.org/go/' . $this->source_url(),
+        ];
+        foreach ($texts as $text) {
+            $this->assertEquals($text, borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id), $text);
         }
         $this->assertEmpty($this->post_files($post->id));
     }
