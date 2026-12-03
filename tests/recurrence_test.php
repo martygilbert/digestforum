@@ -380,13 +380,83 @@ final class recurrence_test extends \advanced_testcase {
         $this->assertStringContainsString('action=cancel', $html);
         $this->assertStringNotContainsString('action=edit', $html);
 
-        // Once the digest time has passed, the task removes it without sending anything more.
+        // If the digest is late, the schedule is kept while the repeat is still queued.
         $DB->set_field(recurrence::TABLE, 'nextrun', time() - 1, ['id' => $finishing->id]);
+        $this->run_recurring_task();
+        $this->assertTrue(recurrence::is_finishing(recurrence::get_for_discussion($data->discussion->id)));
+        $this->assertTrue($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+
+        // Once the digest has gone, the task removes it without sending anything more.
         $DB->delete_records('digestforum_queue');
         $output = $this->run_recurring_task();
         $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
         $this->assertEquals(0, $DB->count_records('digestforum_queue'));
         $this->assertDoesNotMatchRegularExpression('/Queueing/', $output);
+    }
+
+    /**
+     * Run the recurring task with a change made after it has read the due schedules but before it queues them.
+     *
+     * @param callable $change
+     */
+    protected function run_recurring_task_with_change(callable $change): void {
+        $task = new class ($change) extends task\send_recurring_posts {
+            /** @var callable */
+            private $change;
+
+            /**
+             * @param callable $change
+             */
+            public function __construct(callable $change) {
+                $this->change = $change;
+            }
+
+            /**
+             * Make the change, then queue as usual.
+             *
+             * @param \stdClass[] $posts
+             */
+            protected function process_post_data($posts) {
+                ($this->change)();
+                parent::process_post_data($posts);
+            }
+        };
+        ob_start();
+        \core\cron::setup_user();
+        $task->execute();
+        ob_end_clean();
+    }
+
+    /**
+     * A cancel made while the task is queueing leaves no repeat queued.
+     */
+    public function test_cancel_during_task_leaves_nothing_queued(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $this->create_due_recurrence($data->discussion, $data->author->id);
+
+        $this->run_recurring_task_with_change(function () use ($data) {
+            recurrence::cancel(recurrence::get_for_discussion($data->discussion->id));
+        });
+
+        $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
+        $this->assertFalse($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+    }
+
+    /**
+     * Turning off recurring posts while the task is queueing withdraws the repeat and does not use it up.
+     */
+    public function test_disabling_during_task_leaves_nothing_queued(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $this->create_due_recurrence($data->discussion, $data->author->id);
+
+        $this->run_recurring_task_with_change(function () use ($data, $DB) {
+            $DB->set_field('digestforum', 'allowrecurring', 0, ['id' => $data->forum->id]);
+        });
+
+        $this->assertFalse($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+        $this->assertEquals(3, recurrence::get_for_discussion($data->discussion->id)->repeatsleft);
     }
 
     /**

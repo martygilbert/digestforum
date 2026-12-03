@@ -70,8 +70,11 @@ class send_recurring_posts extends cron_task {
         $ended = [];
         foreach ($due as $row) {
             if (recurrence::is_finishing($row)) {
-                // The digest carrying the last repeat has gone, so the schedule is complete.
-                $ended[$row->id] = true;
+                // The schedule is complete once the digest carrying the last repeat has gone. If that digest is late,
+                // keep the schedule so the repeat can still be cancelled, and check again next time.
+                if (!recurrence::has_queued_repeats((int) $row->discussionid)) {
+                    $ended[$row->id] = true;
+                }
                 continue;
             }
             if ($timedposts && $row->timeend && $row->timeend <= $now) {
@@ -114,8 +117,24 @@ class send_recurring_posts extends cron_task {
                 $finished++;
                 continue;
             }
+            if (recurrence::is_finishing($row)) {
+                continue;
+            }
+            $queued = isset($posts[$row->postid]);
             $record = $DB->get_record(recurrence::TABLE, ['id' => $row->id]);
-            if ($record && recurrence::advance($record, $now, isset($posts[$row->postid])) === null) {
+            if (!$record) {
+                // Cancelled while this task was running: withdraw what was just queued.
+                if ($queued) {
+                    recurrence::withdraw_queued_repeats((int) $row->discussionid);
+                }
+                continue;
+            }
+            if ($queued && !$DB->get_field('digestforum', 'allowrecurring', ['id' => $row->digestforum])) {
+                // Recurring posts were turned off while this task was running.
+                recurrence::withdraw_queued_repeats((int) $row->discussionid);
+                $queued = false;
+            }
+            if (recurrence::advance($record, $now, $queued) === null) {
                 $finished++;
             }
         }

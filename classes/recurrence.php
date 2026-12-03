@@ -37,6 +37,12 @@ class recurrence {
     const MAX_REPEATS = 20;
 
     /**
+     * @var string Selects queue entries holding repeats of a post: they are stamped with the time they were queued,
+     * which is always later than the post's creation, while the post's own first send is stamped with its creation time.
+     */
+    const REPEAT_QUEUE_SELECT = 'postid = :postid AND timemodified > :created';
+
+    /**
      * The site's smallest number of days allowed between repeats (site setting, between 1 and MAX_INTERVAL).
      *
      * @return int
@@ -374,8 +380,10 @@ class recurrence {
      */
     public static function cancel(stdClass $recurrence): void {
         global $DB;
-        self::withdraw_queued_repeats((int) $recurrence->discussionid);
+        // Delete first: the recurring task re-checks the schedule after queueing and withdraws what it queued if the
+        // schedule has gone, so whichever finishes last, no repeat is left queued.
         $DB->delete_records(self::TABLE, ['id' => $recurrence->id]);
+        self::withdraw_queued_repeats((int) $recurrence->discussionid);
     }
 
     /**
@@ -398,6 +406,39 @@ class recurrence {
      */
     public static function withdraw_queued_repeats(int $discussionid): void {
         global $DB;
+        if ($post = self::get_first_post($discussionid)) {
+            $DB->delete_records_select(
+                'digestforum_queue',
+                self::REPEAT_QUEUE_SELECT,
+                ['postid' => $post->id, 'created' => $post->created]
+            );
+        }
+    }
+
+    /**
+     * Whether repeats of a discussion's first post are queued for a digest that has not been sent yet.
+     *
+     * @param int $discussionid
+     * @return bool
+     */
+    public static function has_queued_repeats(int $discussionid): bool {
+        global $DB;
+        $post = self::get_first_post($discussionid);
+        return $post && $DB->record_exists_select(
+            'digestforum_queue',
+            self::REPEAT_QUEUE_SELECT,
+            ['postid' => $post->id, 'created' => $post->created]
+        );
+    }
+
+    /**
+     * The id and creation time of a discussion's first post.
+     *
+     * @param int $discussionid
+     * @return stdClass|null
+     */
+    protected static function get_first_post(int $discussionid): ?stdClass {
+        global $DB;
         $post = $DB->get_record_sql(
             "SELECT p.id, p.created
                FROM {digestforum_posts} p
@@ -405,13 +446,7 @@ class recurrence {
               WHERE d.id = :discussionid",
             ['discussionid' => $discussionid]
         );
-        if ($post) {
-            $DB->delete_records_select(
-                'digestforum_queue',
-                'postid = :postid AND timemodified > :created',
-                ['postid' => $post->id, 'created' => $post->created]
-            );
-        }
+        return $post ?: null;
     }
 
     /**
