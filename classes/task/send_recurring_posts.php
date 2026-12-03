@@ -68,6 +68,7 @@ class send_recurring_posts extends cron_task {
         $timedposts = !empty($CFG->digestforum_enabletimedposts);
         $posts = [];
         $ended = [];
+        $waiting = [];
         foreach ($due as $row) {
             if (recurrence::is_finishing($row)) {
                 // The schedule is complete once the digest carrying the last repeat has gone. If that digest is late,
@@ -87,6 +88,13 @@ class send_recurring_posts extends cron_task {
             }
             if ($timedposts && $row->timestart > $now) {
                 // Not displayed yet.
+                continue;
+            }
+            if ($now < $row->nextrun + DAYSECS && recurrence::has_queued_repeats((int) $row->discussionid)) {
+                // The previous repeat's digest has not gone yet, which happens when digests run late. Leave the
+                // schedule as it is and try again next run, so that one digest does not carry two repeats. Wait at
+                // most a day, so that one recipient's failing digest cannot hold the repeat back from everyone.
+                $waiting[$row->id] = true;
                 continue;
             }
             $posts[$row->postid] = (object) [
@@ -117,7 +125,7 @@ class send_recurring_posts extends cron_task {
                 $finished++;
                 continue;
             }
-            if (recurrence::is_finishing($row)) {
+            if (recurrence::is_finishing($row) || isset($waiting[$row->id])) {
                 continue;
             }
             $queued = isset($posts[$row->postid]);

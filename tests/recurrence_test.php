@@ -395,6 +395,38 @@ final class recurrence_test extends \advanced_testcase {
     }
 
     /**
+     * A repeat waits while the previous one is still queued, so a late digest does not carry the post twice.
+     */
+    public function test_repeat_waits_for_late_digest(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $record = $this->create_due_recurrence($data->discussion, $data->author->id, 1, 3);
+        $this->run_recurring_task();
+        $queued = $DB->count_records('digestforum_queue', ['postid' => $data->post->id]);
+        $this->assertGreaterThan(0, $queued);
+
+        // The next repeat falls due before the digest has gone: it waits, untouched.
+        $DB->set_field(recurrence::TABLE, 'nextrun', time() - 60, ['id' => $record->id]);
+        $this->run_recurring_task();
+        $this->assertEquals($queued, $DB->count_records('digestforum_queue', ['postid' => $data->post->id]));
+        $waiting = recurrence::get_for_discussion($data->discussion->id);
+        $this->assertEquals(2, $waiting->repeatsleft);
+        $this->assertLessThan(time(), $waiting->nextrun);
+
+        // Once the digest has gone, the repeat is queued on the next run.
+        $DB->delete_records('digestforum_queue');
+        $this->run_recurring_task();
+        $this->assertEquals($queued, $DB->count_records('digestforum_queue', ['postid' => $data->post->id]));
+        $this->assertEquals(1, recurrence::get_for_discussion($data->discussion->id)->repeatsleft);
+
+        // A repeat waits at most a day, even if the previous one is still queued.
+        $DB->set_field(recurrence::TABLE, 'nextrun', time() - DAYSECS - 60, ['id' => $record->id]);
+        $this->run_recurring_task();
+        $this->assertEquals(2 * $queued, $DB->count_records('digestforum_queue', ['postid' => $data->post->id]));
+        $this->assertTrue(recurrence::is_finishing(recurrence::get_for_discussion($data->discussion->id)));
+    }
+
+    /**
      * Run the recurring task with a change made after it has read the due schedules but before it queues them.
      *
      * @param callable $change
