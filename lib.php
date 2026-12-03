@@ -3031,6 +3031,7 @@ function digestforum_add_new_post($post, $mform, $unused = null) {
         mod_digestforum_post_form::editor_options($context, null),
         $post->message
     );
+    $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $context, $post->id, $USER->id);
     $DB->set_field('digestforum_posts', 'message', $post->message, ['id' => $post->id]);
     digestforum_add_attachment($post, $digestforum, $cm, $mform);
 
@@ -3138,6 +3139,7 @@ function digestforum_update_post($newpost, $mform, $unused = null) {
         mod_digestforum_post_form::editor_options($context, $post->id),
         $post->message
     );
+    $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $context, $post->id, $USER->id);
     \mod_digestforum\local\entities\post::add_message_counts($post);
     $DB->update_record('digestforum_posts', $post);
     // Note: Discussion modified time/user are intentionally not updated, to enable them to track the latest new post.
@@ -3212,19 +3214,25 @@ function digestforum_add_discussion($discussion, $mform = null, $unused = null, 
     $post->id = $DB->insert_record("digestforum_posts", $post);
 
     // Ideally the calling code would always pass a $cm to this function.
-    if (!empty($cm->id) && !empty($discussion->itemid)) {
+    if (!empty($cm->id)) {
         // In "single simple discussions" this may not exist yet.
         $context = context_module::instance($cm->id);
-        $text = file_save_draft_area_files(
-            $discussion->itemid,
-            $context->id,
-            'mod_digestforum',
-            'post',
-            $post->id,
-            mod_digestforum_post_form::editor_options($context, null),
-            $post->message
-        );
-        $DB->set_field('digestforum_posts', 'message', $text, ['id' => $post->id]);
+        $text = $post->message;
+        if (!empty($discussion->itemid)) {
+            $text = file_save_draft_area_files(
+                $discussion->itemid,
+                $context->id,
+                'mod_digestforum',
+                'post',
+                $post->id,
+                mod_digestforum_post_form::editor_options($context, null),
+                $text
+            );
+        }
+        $text = \mod_digestforum\borrowed_files::adopt($text, $context, $post->id, $userid);
+        if (!empty($discussion->itemid) || $text !== $post->message) {
+            $DB->set_field('digestforum_posts', 'message', $text, ['id' => $post->id]);
+        }
     }
 
     // Now do the main entry for the discussion, linking to this first post.

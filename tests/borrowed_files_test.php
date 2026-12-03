@@ -1,0 +1,314 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+namespace mod_digestforum;
+
+/**
+ * Tests for copying files that posts borrow from other posts.
+ *
+ * @package    mod_digestforum
+ * @copyright  2026 Marty Gilbert
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_digestforum\borrowed_files
+ */
+final class borrowed_files_test extends \advanced_testcase {
+    /** @var \stdClass */
+    protected $course;
+    /** @var \stdClass */
+    protected $digestforum;
+    /** @var \context_module */
+    protected $context;
+    /** @var \stdClass */
+    protected $teacher;
+    /** @var \stdClass The first post of the discussion holding the original image. */
+    protected $source;
+
+    /**
+     * Create a forum with a post that owns an image, as it would after being written in the editor.
+     */
+    protected function setUp(): void {
+        global $CFG, $DB;
+        parent::setUp();
+        require_once($CFG->dirroot . '/mod/digestforum/lib.php');
+        $this->resetAfterTest();
+
+        $this->course = $this->getDataGenerator()->create_course();
+        $this->digestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $this->course->id]);
+        $this->context = \context_module::instance($this->digestforum->cmid);
+        $this->teacher = $this->getDataGenerator()->create_and_enrol($this->course, 'editingteacher');
+
+        $discussion = $this->getDataGenerator()->get_plugin_generator('mod_digestforum')->create_discussion([
+            'course' => $this->course->id,
+            'digestforum' => $this->digestforum->id,
+            'userid' => $this->teacher->id,
+            'message' => '<p><img src="@@PLUGINFILE@@/thank%20you.jpg" alt=""></p>',
+        ]);
+        $this->source = $DB->get_record('digestforum_posts', ['id' => $discussion->firstpost]);
+        $this->add_file($this->context, $this->source->id, 'thank you.jpg', 'ORIGINAL');
+    }
+
+    /**
+     * Store a file in a post's file area.
+     *
+     * @param \context_module $context
+     * @param int $postid
+     * @param string $filename
+     * @param string $content
+     * @return \stored_file
+     */
+    protected function add_file(\context_module $context, int $postid, string $filename, string $content): \stored_file {
+        return get_file_storage()->create_file_from_string([
+            'contextid' => $context->id,
+            'component' => 'mod_digestforum',
+            'filearea' => 'post',
+            'itemid' => $postid,
+            'filepath' => '/',
+            'filename' => $filename,
+        ], $content);
+    }
+
+    /**
+     * The full link to the source image, as it appears when the source post's text is copied.
+     *
+     * @param string $script pluginfile.php or tokenpluginfile.php/<token>
+     * @return string
+     */
+    protected function source_url(string $script = 'pluginfile.php'): string {
+        global $CFG;
+        return "{$CFG->wwwroot}/{$script}/{$this->context->id}/mod_digestforum/post/{$this->source->id}/thank%20you.jpg";
+    }
+
+    /**
+     * Start a new discussion as the current user.
+     *
+     * @param string $message
+     * @return \stdClass The first post.
+     */
+    protected function new_discussion(string $message): \stdClass {
+        global $DB, $USER;
+        $discussion = (object) [
+            'course' => $this->course->id,
+            'digestforum' => $this->digestforum->id,
+            'name' => 'Copied',
+            'message' => $message,
+            'messageformat' => FORMAT_HTML,
+            'messagetrust' => 0,
+            'mailnow' => 0,
+            'groupid' => -1,
+            'timestart' => 0,
+            'timeend' => 0,
+        ];
+        $id = digestforum_add_discussion($discussion, null, null, $USER->id);
+        $firstpost = $DB->get_field('digestforum_discussions', 'firstpost', ['id' => $id]);
+        return $DB->get_record('digestforum_posts', ['id' => $firstpost]);
+    }
+
+    /**
+     * The files in a post's area.
+     *
+     * @param int $postid
+     * @return \stored_file[] Keyed by filename.
+     */
+    protected function post_files(int $postid): array {
+        $files = [];
+        foreach (get_file_storage()->get_area_files($this->context->id, 'mod_digestforum', 'post', $postid, 'id', false) as $f) {
+            $files[$f->get_filename()] = $f;
+        }
+        return $files;
+    }
+
+    /**
+     * A copied post gets its own file, which survives the original being deleted and is token-linked in email.
+     */
+    public function test_new_discussion_copies_borrowed_image(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+
+        $post = $this->new_discussion('<p>Again: <img src="' . $this->source_url() . '" alt=""></p>');
+
+        $this->assertEquals('<p>Again: <img src="@@PLUGINFILE@@/thank%20you.jpg" alt=""></p>', $post->message);
+        $files = $this->post_files($post->id);
+        $this->assertArrayHasKey('thank you.jpg', $files);
+        $this->assertEquals('ORIGINAL', $files['thank you.jpg']->get_content());
+
+        // Email digests rewrite the post's own files to token links.
+        $html = file_rewrite_pluginfile_urls(
+            $post->message,
+            'pluginfile.php',
+            $this->context->id,
+            'mod_digestforum',
+            'post',
+            $post->id,
+            ['includetoken' => true]
+        );
+        $this->assertStringContainsString("/tokenpluginfile.php/", $html);
+        $this->assertStringContainsString("/mod_digestforum/post/{$post->id}/thank%20you.jpg", $html);
+
+        // The copy no longer depends on the original post.
+        $sourcediscussion = $DB->get_record('digestforum_discussions', ['id' => $this->source->discussion]);
+        $cm = get_coursemodule_from_instance('digestforum', $this->digestforum->id);
+        digestforum_delete_discussion($sourcediscussion, false, $this->course, $cm, $this->digestforum);
+        $this->assertEmpty($this->post_files($this->source->id));
+        $this->assertArrayHasKey('thank you.jpg', $this->post_files($post->id));
+    }
+
+    /**
+     * Replies and edits are handled too, and a second save reuses the copy instead of adding another.
+     */
+    public function test_reply_and_edit_reuse_copy(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+
+        $reply = (object) [
+            'discussion' => $this->source->discussion,
+            'parent' => $this->source->id,
+            'subject' => 'Re: copied',
+            'message' => '<img src="' . $this->source_url() . '">',
+            'messageformat' => FORMAT_HTML,
+            'messagetrust' => 0,
+            'itemid' => 0,
+            'digestforum' => $this->digestforum->id,
+            'course' => $this->course->id,
+        ];
+        $replyid = digestforum_add_new_post($reply, null);
+        $this->assertEquals(
+            '<img src="@@PLUGINFILE@@/thank%20you.jpg">',
+            $DB->get_field('digestforum_posts', 'message', ['id' => $replyid])
+        );
+        $this->assertCount(1, $this->post_files($replyid));
+
+        // Paste the borrowed link in again while editing.
+        digestforum_update_post((object) [
+            'id' => $replyid,
+            'itemid' => 0,
+            'message' => '<img src="@@PLUGINFILE@@/thank%20you.jpg"><img src="' . $this->source_url() . '">',
+        ], null);
+        $this->assertEquals(
+            '<img src="@@PLUGINFILE@@/thank%20you.jpg"><img src="@@PLUGINFILE@@/thank%20you.jpg">',
+            $DB->get_field('digestforum_posts', 'message', ['id' => $replyid])
+        );
+        $this->assertCount(1, $this->post_files($replyid));
+    }
+
+    /**
+     * Token links, links without slash arguments, query strings and the other scheme are all recognised.
+     */
+    public function test_link_forms(): void {
+        global $CFG;
+        $this->setUser($this->teacher);
+        $post = $this->new_discussion('');
+        $other = preg_match('~^https:~', $CFG->wwwroot) ? 'http:' : 'https:';
+        $path = "/{$this->context->id}/mod_digestforum/post/{$this->source->id}/thank%20you.jpg";
+
+        $links = [
+            $this->source_url('tokenpluginfile.php/0123456789abcdef0123456789abcdef'),
+            $this->source_url() . '?forcedownload=1',
+            "{$CFG->wwwroot}/pluginfile.php?file={$path}",
+            "{$CFG->wwwroot}/tokenpluginfile.php?token=abcdef&amp;file={$path}&amp;forcedownload=1",
+            preg_replace('~^https?:~', $other, $this->source_url()),
+        ];
+        foreach ($links as $link) {
+            $text = borrowed_files::adopt("<img src=\"{$link}\">", $this->context, $post->id, $this->teacher->id);
+            $this->assertEquals('<img src="@@PLUGINFILE@@/thank%20you.jpg">', $text, $link);
+        }
+        $this->assertCount(1, $this->post_files($post->id));
+    }
+
+    /**
+     * Links to other sites, other components and missing files are left alone.
+     */
+    public function test_unrelated_links_left_alone(): void {
+        global $CFG;
+        $this->setUser($this->teacher);
+        $post = $this->new_discussion('');
+
+        $path = "{$this->context->id}/mod_digestforum/post/{$this->source->id}/thank%20you.jpg";
+        $links = [
+            "https://elsewhere.example.org/pluginfile.php/{$path}",
+            "https://images.example.org/thank%20you.jpg",
+            "{$CFG->wwwroot}/pluginfile.php/{$this->context->id}/mod_forum/post/{$this->source->id}/thank%20you.jpg",
+            "{$CFG->wwwroot}/pluginfile.php/{$this->context->id}/mod_digestforum/attachment/{$this->source->id}/thank%20you.jpg",
+            "{$CFG->wwwroot}/pluginfile.php/{$this->context->id}/mod_digestforum/post/{$this->source->id}/missing.jpg",
+        ];
+        foreach ($links as $link) {
+            $text = "<img src=\"{$link}\">";
+            $this->assertEquals($text, borrowed_files::adopt($text, $this->context, $post->id, $this->teacher->id), $link);
+        }
+        $this->assertEmpty($this->post_files($post->id));
+    }
+
+    /**
+     * Files are not copied from posts the user cannot see.
+     */
+    public function test_no_copy_from_post_user_cannot_see(): void {
+        $othercourse = $this->getDataGenerator()->create_course();
+        $otherforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $othercourse->id]);
+        $student = $this->getDataGenerator()->create_and_enrol($othercourse, 'student');
+        $this->setUser($student);
+
+        // The student is not enrolled in the course with the original image.
+        $context = \context_module::instance($otherforum->cmid);
+        $text = '<img src="' . $this->source_url() . '">';
+        $report = [];
+        $this->assertEquals($text, borrowed_files::adopt($text, $context, 999999, $student->id, false, $report));
+        $this->assertEquals(borrowed_files::DENIED, $report[0]['status']);
+        $this->assertEmpty(get_file_storage()->get_area_files($context->id, 'mod_digestforum', 'post', 999999));
+    }
+
+    /**
+     * A different file with the same name gets a new name instead of being overwritten.
+     */
+    public function test_name_clash(): void {
+        $this->setUser($this->teacher);
+        $post = $this->new_discussion('');
+        $this->add_file($this->context, $post->id, 'thank you.jpg', 'DIFFERENT');
+
+        $text = borrowed_files::adopt('<img src="' . $this->source_url() . '">', $this->context, $post->id, $this->teacher->id);
+
+        $this->assertEquals('<img src="@@PLUGINFILE@@/thank%20you%20%281%29.jpg">', $text);
+        $files = $this->post_files($post->id);
+        $this->assertEquals('DIFFERENT', $files['thank you.jpg']->get_content());
+        $this->assertEquals('ORIGINAL', $files['thank you (1).jpg']->get_content());
+    }
+
+    /**
+     * Fixing an existing post: a dry run changes nothing, a real run copies the file and saves the text.
+     */
+    public function test_adopt_post(): void {
+        global $DB;
+        // An old post that borrowed the image before this fix, written straight to the database.
+        $this->setUser($this->teacher);
+        $post = $this->new_discussion('');
+        $DB->set_field('digestforum_posts', 'message', '<img src="' . $this->source_url() . '">', ['id' => $post->id]);
+        $this->setUser(null);
+
+        $report = borrowed_files::adopt_post($post->id, $this->teacher->id, true);
+        $this->assertEquals(borrowed_files::COPIED, $report[0]['status']);
+        $this->assertEmpty($this->post_files($post->id));
+        $this->assertStringContainsString('/pluginfile.php/', $DB->get_field('digestforum_posts', 'message', ['id' => $post->id]));
+
+        $report = borrowed_files::adopt_post($post->id, $this->teacher->id);
+        $this->assertEquals(borrowed_files::COPIED, $report[0]['status']);
+        $this->assertCount(1, $this->post_files($post->id));
+        $this->assertEquals(
+            '<img src="@@PLUGINFILE@@/thank%20you.jpg">',
+            $DB->get_field('digestforum_posts', 'message', ['id' => $post->id])
+        );
+
+        // Running again finds nothing left to do.
+        $this->assertEmpty(borrowed_files::adopt_post($post->id, $this->teacher->id));
+    }
+}
