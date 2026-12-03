@@ -130,6 +130,48 @@ class borrowed_files {
     }
 
     /**
+     * Copy the files a post's message uses into another file area, such as the forum's intro.
+     *
+     * In a single simple discussion forum the intro and the first post share their text, and saving the forum's
+     * settings rebuilds the post from the intro and its files. Once borrowed files are adopted into the post, the
+     * intro needs them too, or the post loses them when the post they came from is deleted.
+     *
+     * @param string $message The post's message, with adopted links as @@PLUGINFILE@@ links.
+     * @param \context_module $context The post's digestforum context.
+     * @param int $postid
+     * @param int $contextid The context of the area to copy into.
+     * @param string $component
+     * @param string $filearea
+     * @param int $itemid
+     */
+    public static function copy_post_files(
+        string $message,
+        \context_module $context,
+        int $postid,
+        int $contextid,
+        string $component,
+        string $filearea,
+        int $itemid
+    ): void {
+        $fs = get_file_storage();
+        foreach ($fs->get_area_files($context->id, 'mod_digestforum', 'post', $postid, 'id', false) as $file) {
+            $name = $file->get_filename();
+            if ($file->get_filepath() !== '/' || strpos($message, '@@PLUGINFILE@@/' . rawurlencode($name)) === false) {
+                continue;
+            }
+            if ($fs->file_exists($contextid, $component, $filearea, $itemid, '/', $name)) {
+                continue;
+            }
+            $fs->create_file_from_storedfile([
+                'contextid' => $contextid,
+                'component' => $component,
+                'filearea' => $filearea,
+                'itemid' => $itemid,
+            ], $file);
+        }
+    }
+
+    /**
      * The pattern matching links to files in any digestforum post on this site.
      *
      * Matches pluginfile.php and tokenpluginfile.php links, with or without slash arguments, over http or https.

@@ -459,7 +459,8 @@ final class borrowed_files_test extends \advanced_testcase {
     }
 
     /**
-     * A single simple discussion forum copies files its intro borrows into the first post, on creation and on edit.
+     * A single simple discussion forum copies files its intro borrows into the first post and the intro, so that
+     * saving the settings later keeps them.
      */
     public function test_single_discussion_forum(): void {
         global $DB;
@@ -476,6 +477,9 @@ final class borrowed_files_test extends \advanced_testcase {
         $this->assertEquals('<p><img src="@@PLUGINFILE@@/thank%20you.jpg"></p>', $message);
         $files = get_file_storage()->get_area_files($context->id, 'mod_digestforum', 'post', $discussion->firstpost, 'id', false);
         $this->assertCount(1, $files);
+        // The intro matches the post, with its own copy.
+        $this->assertEquals($message, $DB->get_field('digestforum', 'intro', ['id' => $forum->id]));
+        $this->assertTrue(get_file_storage()->file_exists($context->id, 'mod_digestforum', 'intro', 0, '/', 'thank you.jpg'));
 
         // Editing the forum with another borrowed image copies that too.
         $this->add_file($this->context, $this->source->id, 'second.jpg', 'SECOND');
@@ -497,5 +501,75 @@ final class borrowed_files_test extends \advanced_testcase {
         $this->assertEquals('<img src="@@PLUGINFILE@@/second.jpg">', $message);
         $files = get_file_storage()->get_area_files($context->id, 'mod_digestforum', 'post', $discussion->firstpost, 'id', false);
         $this->assertCount(2, $files);
+        $intro = $DB->get_field('digestforum', 'intro', ['id' => $forum->id]);
+        $this->assertEquals($message, $intro);
+        $this->assertTrue(get_file_storage()->file_exists($context->id, 'mod_digestforum', 'intro', 0, '/', 'second.jpg'));
+
+        // Once the source post is gone, saving the settings unchanged through the form keeps the image.
+        get_file_storage()->delete_area_files($this->context->id, 'mod_digestforum', 'post', $this->source->id);
+        $draftid = 0;
+        $text = file_prepare_draft_area($draftid, $context->id, 'mod_digestforum', 'intro', 0, ['subdirs' => true], $intro);
+        $record = $DB->get_record('digestforum', ['id' => $forum->id]);
+        $record->coursemodule = $forum->cmid;
+        $record->instance = $forum->id;
+        $record->cmidnumber = '';
+        $record->intro = file_save_draft_area_files(
+            $draftid,
+            $context->id,
+            'mod_digestforum',
+            'intro',
+            0,
+            ['subdirs' => true],
+            $text
+        );
+        $_POST['introeditor'] = $_REQUEST['introeditor'] = ['itemid' => $draftid];
+        $_POST['sesskey'] = sesskey();
+        try {
+            digestforum_update_instance($record, new \stdClass());
+        } finally {
+            unset($_POST['introeditor'], $_REQUEST['introeditor'], $_POST['sesskey']);
+        }
+
+        $message = $DB->get_field('digestforum_posts', 'message', ['id' => $discussion->firstpost]);
+        $this->assertEquals('<img src="@@PLUGINFILE@@/second.jpg">', $message);
+        $this->assertTrue(get_file_storage()->file_exists(
+            $context->id,
+            'mod_digestforum',
+            'post',
+            $discussion->firstpost,
+            '/',
+            'second.jpg'
+        ));
+    }
+
+    /**
+     * Adding a single simple discussion forum from the form keeps the copied file in the intro.
+     */
+    public function test_single_discussion_forum_from_form(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+        $draftid = file_get_unused_draft_itemid();
+        $_POST['introeditor'] = $_REQUEST['introeditor'] = ['itemid' => $draftid];
+        $_POST['sesskey'] = sesskey();
+        try {
+            $forum = $this->getDataGenerator()->create_module('digestforum', [
+                'course' => $this->course->id,
+                'type' => 'single',
+                'introeditor' => [
+                    'text' => '<p><img src="' . $this->source_url() . '"></p>',
+                    'format' => FORMAT_HTML,
+                    'itemid' => $draftid,
+                ],
+            ]);
+        } finally {
+            unset($_POST['introeditor'], $_REQUEST['introeditor'], $_POST['sesskey']);
+        }
+
+        $context = \context_module::instance($forum->cmid);
+        $this->assertEquals(
+            '<p><img src="@@PLUGINFILE@@/thank%20you.jpg"></p>',
+            $DB->get_field('digestforum', 'intro', ['id' => $forum->id])
+        );
+        $this->assertTrue(get_file_storage()->file_exists($context->id, 'mod_digestforum', 'intro', 0, '/', 'thank you.jpg'));
     }
 }

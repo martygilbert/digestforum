@@ -149,6 +149,18 @@ function digestforum_add_instance($digestforum, $mform = null) {
         $adopted = \mod_digestforum\borrowed_files::adopt($message, $modcontext, (int) $firstpostid, (int) $USER->id);
         if ($adopted !== $message) {
             $DB->set_field('digestforum_posts', 'message', $adopted, ['id' => $firstpostid]);
+
+            // The intro must match, or saving the settings later brings the borrowed links back.
+            $digestforum->intro = $adopted;
+            $DB->set_field('digestforum', 'intro', $adopted, ['id' => $digestforum->id]);
+            $targets = [[$modcontext->id, 'mod_digestforum', 'intro', 0]];
+            // When added from the form, the intro's files are replaced from its draft area after this function returns.
+            if ($draftid = file_get_submitted_draft_itemid('introeditor')) {
+                $targets[] = [context_user::instance($USER->id)->id, 'user', 'draft', $draftid];
+            }
+            foreach ($targets as $target) {
+                \mod_digestforum\borrowed_files::copy_post_files($adopted, $modcontext, (int) $firstpostid, ...$target);
+            }
         }
     }
 
@@ -293,7 +305,21 @@ function digestforum_update_instance($digestforum, $mform) {
                 $post->message,
             );
         }
-        $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $modcontext, (int) $post->id, (int) $USER->id);
+        $adopted = \mod_digestforum\borrowed_files::adopt($post->message, $modcontext, (int) $post->id, (int) $USER->id);
+        if ($adopted !== $post->message) {
+            // The intro must match, or saving the settings again brings the borrowed links back.
+            $post->message = $adopted;
+            $digestforum->intro = $adopted;
+            \mod_digestforum\borrowed_files::copy_post_files(
+                $adopted,
+                $modcontext,
+                (int) $post->id,
+                $modcontext->id,
+                'mod_digestforum',
+                'intro',
+                0
+            );
+        }
 
         \mod_digestforum\local\entities\post::add_message_counts($post);
         $DB->update_record('digestforum_posts', $post);
