@@ -91,6 +91,10 @@ if ($action !== 'edit') {
 }
 
 require_capability('mod/digestforum:managerecurrence', $context);
+if (recurrence::is_finishing($recurrence)) {
+    // The last repeat is already queued; it can only be cancelled.
+    redirect($returnurl);
+}
 
 $form = new \mod_digestforum\form\recurrence_form($url, [
     'recurrence' => $recurrence,

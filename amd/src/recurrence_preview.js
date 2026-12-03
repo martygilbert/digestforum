@@ -82,10 +82,14 @@ define([], function() {
      * @returns {Number} Epoch milliseconds.
      */
     var digestTime = function(queuems, config) {
+        // Like the server: midnight in the server's timezone plus the mail hour as elapsed time, which differs from
+        // the wall-clock hour on daylight saving days.
+        var offset = config.mailhour * 3600000;
         var p = zonedParts(queuems, config.servertimezone);
-        var digest = zonedToEpoch(p.year, p.month, p.day, config.mailhour, 0, config.servertimezone);
+        var digest = zonedToEpoch(p.year, p.month, p.day, 0, 0, config.servertimezone) + offset;
         if (digest < queuems) {
-            digest = zonedToEpoch(p.year, p.month, p.day + 1, config.mailhour, 0, config.servertimezone);
+            p = zonedParts(queuems + DAY, config.servertimezone);
+            digest = zonedToEpoch(p.year, p.month, p.day, 0, 0, config.servertimezone) + offset;
         }
         return digest;
     };

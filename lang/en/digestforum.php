@@ -655,6 +655,7 @@ $string['recurrencecancel'] = 'Cancel recurrence';
 $string['recurrencecancelconfirm'] = 'Stop re-sending "{$a->name}" in the digest? {$a->summary}';
 $string['recurrencecancelled'] = 'The post will no longer be re-sent in the digest.';
 $string['recurrenceedit'] = 'Edit recurrence';
+$string['recurrencefinishing'] = 'The last repeat of this post goes out in the digest of {$a}.';
 $string['recurrencenotfound'] = 'This post is not scheduled to recur.';
 $string['recurrencepaused'] = 'Recurring posts are turned off in this forum, so nothing is being re-sent.';
 $string['recurrencesummary'] = 'This post repeats in the digest every {$a->interval} days. Repeats left: {$a->repeatsleft}. Next: digest of {$a->nextrun}. Last: digest of {$a->lastrun}.';

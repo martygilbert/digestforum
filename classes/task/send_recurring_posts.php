@@ -69,6 +69,11 @@ class send_recurring_posts extends cron_task {
         $posts = [];
         $ended = [];
         foreach ($due as $row) {
+            if (recurrence::is_finishing($row)) {
+                // The digest carrying the last repeat has gone, so the schedule is complete.
+                $ended[$row->id] = true;
+                continue;
+            }
             if ($timedposts && $row->timeend && $row->timeend <= $now) {
                 // The discussion's display period is over, so no more repeats can be sent.
                 $ended[$row->id] = true;

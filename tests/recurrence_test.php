@@ -192,12 +192,19 @@ final class recurrence_test extends \advanced_testcase {
         $this->assertEquals(2, recurrence::get_for_discussion($data->discussion->id)->repeatsleft);
     }
 
-    public function test_advance_deletes_after_last_repeat(): void {
+    public function test_advance_keeps_schedule_until_last_digest(): void {
         $data = $this->setup_forum();
         $record = $this->create_due_recurrence($data->discussion, $data->author->id, 2, 1);
+        $now = time();
 
-        $this->assertNull(recurrence::advance($record, time(), true));
-        $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
+        $this->assertNull(recurrence::advance($record, $now, true));
+
+        // The schedule stays, finishing, until the digest carrying the last repeat.
+        $finishing = recurrence::get_for_discussion($data->discussion->id);
+        $this->assertTrue(recurrence::is_finishing($finishing));
+        $this->assertEquals(recurrence::get_digest_time($now), $finishing->nextrun);
+        $date = userdate($finishing->nextrun, get_string('strftimedaydate', 'langconfig'));
+        $this->assertEquals(get_string('recurrencefinishing', 'digestforum', $date), recurrence::get_summary($finishing));
     }
 
     public function test_validate_schedule(): void {
@@ -364,7 +371,66 @@ final class recurrence_test extends \advanced_testcase {
 
         $this->assertTrue($DB->record_exists('digestforum_queue', ['userid' => $data->reader->id, 'postid' => $data->post->id]));
         $this->assertMatchesRegularExpression('/1 recurrences finished/', $output);
+
+        // Until that digest goes, the schedule can still be cancelled, but not edited.
+        $finishing = recurrence::get_for_discussion($data->discussion->id);
+        $this->assertTrue(recurrence::is_finishing($finishing));
+        $this->setAdminUser();
+        $html = recurrence::render_info($data->discussion->id, $data->forum->id, $data->author->id, $data->context);
+        $this->assertStringContainsString('action=cancel', $html);
+        $this->assertStringNotContainsString('action=edit', $html);
+
+        // Once the digest time has passed, the task removes it without sending anything more.
+        $DB->set_field(recurrence::TABLE, 'nextrun', time() - 1, ['id' => $finishing->id]);
+        $DB->delete_records('digestforum_queue');
+        $output = $this->run_recurring_task();
         $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
+        $this->assertEquals(0, $DB->count_records('digestforum_queue'));
+        $this->assertDoesNotMatchRegularExpression('/Queueing/', $output);
+    }
+
+    /**
+     * The last repeat can be withdrawn by cancelling while it waits for its digest.
+     */
+    public function test_cancel_withdraws_last_queued_repeat(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $this->create_due_recurrence($data->discussion, $data->author->id, 2, 1);
+        $this->run_recurring_task();
+        $this->assertTrue($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+
+        recurrence::cancel(recurrence::get_for_discussion($data->discussion->id));
+
+        $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
+        $this->assertFalse($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+    }
+
+    /**
+     * Turning off recurring posts withdraws repeats already queued, but keeps the schedule and other posts.
+     */
+    public function test_disabling_recurring_posts_withdraws_queued_repeats(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $this->create_due_recurrence($data->discussion, $data->author->id);
+        $this->run_recurring_task();
+        [$otherdiscussion, $otherpost] = $this->helper_post_to_digestforum($data->forum, $data->author);
+        $DB->insert_record('digestforum_queue', (object) [
+            'userid' => $data->reader->id,
+            'discussionid' => $otherdiscussion->id,
+            'postid' => $otherpost->id,
+            'timemodified' => $otherpost->created,
+        ]);
+
+        $forum = $DB->get_record('digestforum', ['id' => $data->forum->id]);
+        $forum->coursemodule = $data->forum->cmid;
+        $forum->instance = $forum->id;
+        $forum->cmidnumber = '';
+        $forum->allowrecurring = 0;
+        digestforum_update_instance($forum, null);
+
+        $this->assertFalse($DB->record_exists('digestforum_queue', ['postid' => $data->post->id]));
+        $this->assertTrue($DB->record_exists('digestforum_queue', ['postid' => $otherpost->id]));
+        $this->assertNotNull(recurrence::get_for_discussion($data->discussion->id));
     }
 
     public function test_task_sends_edited_post(): void {

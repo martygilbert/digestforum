@@ -341,7 +341,13 @@ class recurrence {
 
         $repeatsleft = (int) $recurrence->repeatsleft - ($sent ? 1 : 0);
         if ($repeatsleft <= 0) {
-            $DB->delete_records(self::TABLE, ['id' => $recurrence->id]);
+            // Keep the schedule until the digest carrying the last repeat has gone, so it can still be cancelled.
+            // The task deletes it once that digest time has passed.
+            $DB->update_record(self::TABLE, (object) [
+                'id' => $recurrence->id,
+                'nextrun' => self::get_digest_time($now),
+                'repeatsleft' => 0,
+            ]);
             return null;
         }
 
@@ -364,19 +370,40 @@ class recurrence {
     /**
      * Cancel (delete) a recurrence, and withdraw any repeat already queued for the next digest.
      *
-     * Queued repeats are stamped with the time they were queued, which is always later than the post's creation
-     * time; the post's own first send is stamped with its creation time, so it is left alone.
-     *
      * @param stdClass $recurrence
      */
     public static function cancel(stdClass $recurrence): void {
+        global $DB;
+        self::withdraw_queued_repeats((int) $recurrence->discussionid);
+        $DB->delete_records(self::TABLE, ['id' => $recurrence->id]);
+    }
+
+    /**
+     * Whether a schedule has queued its last repeat and only waits for that digest to be sent.
+     *
+     * @param stdClass $recurrence
+     * @return bool
+     */
+    public static function is_finishing(stdClass $recurrence): bool {
+        return (int) $recurrence->repeatsleft <= 0;
+    }
+
+    /**
+     * Remove repeats of a discussion's first post that are queued for the next digest.
+     *
+     * Queued repeats are stamped with the time they were queued, which is always later than the post's creation
+     * time; the post's own first send is stamped with its creation time, so it is left alone.
+     *
+     * @param int $discussionid
+     */
+    public static function withdraw_queued_repeats(int $discussionid): void {
         global $DB;
         $post = $DB->get_record_sql(
             "SELECT p.id, p.created
                FROM {digestforum_posts} p
                JOIN {digestforum_discussions} d ON d.firstpost = p.id
               WHERE d.id = :discussionid",
-            ['discussionid' => $recurrence->discussionid]
+            ['discussionid' => $discussionid]
         );
         if ($post) {
             $DB->delete_records_select(
@@ -385,7 +412,25 @@ class recurrence {
                 ['postid' => $post->id, 'created' => $post->created]
             );
         }
-        $DB->delete_records(self::TABLE, ['id' => $recurrence->id]);
+    }
+
+    /**
+     * Remove every queued repeat in a forum, as when recurring posts are turned off.
+     *
+     * @param int $digestforumid
+     */
+    public static function withdraw_queued_repeats_for_forum(int $digestforumid): void {
+        global $DB;
+        $discussionids = $DB->get_fieldset_sql(
+            "SELECT r.discussionid
+               FROM {" . self::TABLE . "} r
+               JOIN {digestforum_discussions} d ON d.id = r.discussionid
+              WHERE d.digestforum = :digestforumid",
+            ['digestforumid' => $digestforumid]
+        );
+        foreach ($discussionids as $discussionid) {
+            self::withdraw_queued_repeats((int) $discussionid);
+        }
     }
 
     /**
@@ -396,6 +441,9 @@ class recurrence {
      */
     public static function get_summary(stdClass $recurrence): string {
         $dateformat = get_string('strftimedaydate', 'langconfig');
+        if (self::is_finishing($recurrence)) {
+            return get_string('recurrencefinishing', 'digestforum', userdate($recurrence->nextrun, $dateformat));
+        }
         return get_string('recurrencesummary', 'digestforum', (object) [
             'interval' => $recurrence->intervaldays,
             'repeatsleft' => $recurrence->repeatsleft,
@@ -492,7 +540,8 @@ class recurrence {
         $data = [
             'summary' => self::get_summary($recurrence),
             'paused' => !self::is_enabled_for_forum($digestforumid),
-            'editurl' => self::can_edit($context) ? (new \moodle_url($url, ['action' => 'edit']))->out(false) : null,
+            'editurl' => self::can_edit($context) && !self::is_finishing($recurrence)
+                ? (new \moodle_url($url, ['action' => 'edit']))->out(false) : null,
             'cancelurl' => self::can_cancel($recurrence, $authorid, $context)
                 ? (new \moodle_url($url, ['action' => 'cancel']))->out(false) : null,
         ];

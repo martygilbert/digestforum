@@ -294,6 +294,11 @@ function digestforum_update_instance($digestforum, $mform) {
 
     $DB->update_record('digestforum', $digestforum);
 
+    if (!empty($olddigestforum->allowrecurring) && isset($digestforum->allowrecurring) && empty($digestforum->allowrecurring)) {
+        // Nothing is re-sent while recurring posts are off, including repeats already queued for the next digest.
+        \mod_digestforum\recurrence::withdraw_queued_repeats_for_forum((int) $digestforum->id);
+    }
+
     $modcontext = context_module::instance($digestforum->coursemodule);
     if (
         ($digestforum->forcesubscribe == DFORUM_INITIALSUBSCRIBE)
