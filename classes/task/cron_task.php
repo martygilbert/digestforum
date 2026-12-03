@@ -386,7 +386,8 @@ class cron_task extends \core\task\scheduled_task {
                 $task->set_userid($user->id);
                 $task->set_component('mod_digestforum');
                 $task->set_custom_data(['servermidnight' => $servermidnight]);
-                $task->set_next_run_time($digesttime);
+                // A repeat is only sent by a digest that starts after the second it was queued in.
+                $task->set_next_run_time(max($digesttime, ($this->queuetime ?? 0) + 1));
                 \core\task\manager::reschedule_or_queue_adhoc_task($task);
                 $usercounts['digests']++;
                 $send = true;

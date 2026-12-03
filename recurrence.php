@@ -38,6 +38,10 @@ $context = context_module::instance($cm->id);
 
 require_login($course, false, $cm);
 require_capability('mod/digestforum:viewdiscussion', $context);
+// The discussion itself must be visible too, which covers separate groups and display periods.
+if (!digestforum_user_can_see_discussion($digestforum, $discussion, $context)) {
+    throw new moodle_exception('noviewdiscussionspermission', 'mod_digestforum');
+}
 
 $url = new moodle_url('/mod/digestforum/recurrence.php', ['d' => $d, 'action' => $action]);
 $returnurl = new moodle_url('/mod/digestforum/discuss.php', ['d' => $d]);

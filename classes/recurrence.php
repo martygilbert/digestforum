@@ -362,12 +362,29 @@ class recurrence {
     }
 
     /**
-     * Cancel (delete) a recurrence.
+     * Cancel (delete) a recurrence, and withdraw any repeat already queued for the next digest.
+     *
+     * Queued repeats are stamped with the time they were queued, which is always later than the post's creation
+     * time; the post's own first send is stamped with its creation time, so it is left alone.
      *
      * @param stdClass $recurrence
      */
     public static function cancel(stdClass $recurrence): void {
         global $DB;
+        $post = $DB->get_record_sql(
+            "SELECT p.id, p.created
+               FROM {digestforum_posts} p
+               JOIN {digestforum_discussions} d ON d.firstpost = p.id
+              WHERE d.id = :discussionid",
+            ['discussionid' => $recurrence->discussionid]
+        );
+        if ($post) {
+            $DB->delete_records_select(
+                'digestforum_queue',
+                'postid = :postid AND timemodified > :created',
+                ['postid' => $post->id, 'created' => $post->created]
+            );
+        }
         $DB->delete_records(self::TABLE, ['id' => $recurrence->id]);
     }
 

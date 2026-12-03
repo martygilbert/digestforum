@@ -320,6 +320,41 @@ final class recurrence_test extends \advanced_testcase {
         $this->assertEquals(2, $updated->repeatsleft);
     }
 
+    /**
+     * Cancelling withdraws a repeat already queued for the next digest, but not the post's own first send.
+     */
+    public function test_cancel_withdraws_queued_repeat(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $this->create_due_recurrence($data->discussion, $data->author->id);
+        $this->run_recurring_task();
+        $this->assertTrue($DB->record_exists('digestforum_queue', ['userid' => $data->reader->id, 'postid' => $data->post->id]));
+
+        // The author is still waiting for the post's first send.
+        $DB->insert_record('digestforum_queue', (object) [
+            'userid' => $data->author->id,
+            'discussionid' => $data->discussion->id,
+            'postid' => $data->post->id,
+            'timemodified' => $data->post->created,
+        ]);
+
+        recurrence::cancel(recurrence::get_for_discussion($data->discussion->id));
+
+        $this->assertNull(recurrence::get_for_discussion($data->discussion->id));
+        $this->assertFalse($DB->record_exists('digestforum_queue', ['userid' => $data->reader->id]));
+        $remaining = $DB->get_records('digestforum_queue', ['postid' => $data->post->id]);
+        $this->assertCount(1, $remaining);
+        $this->assertEquals($data->post->created, reset($remaining)->timemodified);
+
+        ob_start();
+        $this->runAdhocTasks(task\send_user_digests::class, $data->reader->id);
+        ob_end_clean();
+        $this->assertEmpty(array_filter(
+            $this->messagesink->get_messages_by_component('mod_digestforum'),
+            fn($m) => $m->useridto == $data->reader->id
+        ));
+    }
+
     public function test_task_ends_recurrence_after_last_repeat(): void {
         global $DB;
         $data = $this->setup_forum();
