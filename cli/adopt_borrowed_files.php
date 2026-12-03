@@ -92,6 +92,9 @@ foreach ($counts as $status => $count) {
     $summary[] = "$count $status";
 }
 mtrace(($dryrun ? 'Dry run, nothing changed. ' : '') . 'Links found: ' . ($summary ? implode(', ', $summary) : 'none'));
+if (!empty($counts['conflict'])) {
+    mtrace('Some posts were edited while being fixed and were left unchanged. Run again to fix them.');
+}
 if ($dryrun && (!empty($counts['copied']) || !empty($counts['reused']))) {
     mtrace('Run again with --run to make these changes.');
 }

@@ -39,6 +39,8 @@ class borrowed_files {
     const DENIED = 'denied';
     /** @var string The linked file does not exist. */
     const MISSING = 'missing';
+    /** @var string The post was edited while it was being fixed, so nothing was saved. */
+    const CONFLICT = 'conflict';
 
     /**
      * Copy borrowed files into a post and point its text at them.
@@ -95,19 +97,34 @@ class borrowed_files {
      * @param int $postid
      * @param int $userid The user whose access decides which files may be copied.
      * @param bool $dryrun Work out what would change without changing anything.
-     * @return array The report from {@see adopt()}.
+     * @return array The report from {@see adopt()}. If the post was edited meanwhile, nothing is saved and the
+     *      links that would have changed are reported as conflicts.
      */
     public static function adopt_post(int $postid, int $userid, bool $dryrun = false): array {
         global $DB;
 
-        $post = $DB->get_record('digestforum_posts', ['id' => $postid], 'id, discussion, message', MUST_EXIST);
+        $post = $DB->get_record('digestforum_posts', ['id' => $postid], 'id, discussion, message, modified', MUST_EXIST);
         $digestforumid = $DB->get_field('digestforum_discussions', 'digestforum', ['id' => $post->discussion], MUST_EXIST);
         $cm = get_coursemodule_from_instance('digestforum', $digestforumid, 0, false, MUST_EXIST);
         $context = \context_module::instance($cm->id);
 
-        $message = self::adopt($post->message, $context, $postid, $userid, $dryrun, $report);
+        $message = static::adopt($post->message, $context, $postid, $userid, $dryrun, $report);
         if (!$dryrun && $message !== $post->message) {
-            $DB->set_field('digestforum_posts', 'message', $message, ['id' => $postid]);
+            // Only save over the text that was read: if someone edited the post meanwhile, keep their edit.
+            $DB->set_field_select(
+                'digestforum_posts',
+                'message',
+                $message,
+                'id = :id AND modified = :modified',
+                ['id' => $postid, 'modified' => $post->modified]
+            );
+            if ($DB->get_field('digestforum_posts', 'message', ['id' => $postid]) !== $message) {
+                foreach ($report as $i => $entry) {
+                    if ($entry['filename'] !== null && $entry['status'] !== self::OWN) {
+                        $report[$i] = ['status' => self::CONFLICT, 'filename' => null] + $entry;
+                    }
+                }
+            }
         }
         return $report;
     }

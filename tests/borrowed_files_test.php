@@ -410,4 +410,92 @@ final class borrowed_files_test extends \advanced_testcase {
         // Running again finds nothing left to do.
         $this->assertEmpty(borrowed_files::adopt_post($post->id, $this->teacher->id));
     }
+
+    /**
+     * The repair keeps an edit made while it was working on the post.
+     */
+    public function test_adopt_post_keeps_concurrent_edit(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+        $post = $this->new_discussion('');
+        $DB->set_field('digestforum_posts', 'message', '<img src="' . $this->source_url() . '">', ['id' => $post->id]);
+
+        $repair = new class extends borrowed_files {
+            /**
+             * Copy files as usual, while someone else edits the post.
+             *
+             * @param string $text
+             * @param \context_module $context
+             * @param int $postid
+             * @param int $userid
+             * @param bool $dryrun
+             * @param array|null $report
+             * @return string
+             */
+            public static function adopt(
+                string $text,
+                \context_module $context,
+                int $postid,
+                int $userid,
+                bool $dryrun = false,
+                ?array &$report = null
+            ): string {
+                global $DB;
+                $result = parent::adopt($text, $context, $postid, $userid, $dryrun, $report);
+                $DB->update_record('digestforum_posts', (object) [
+                    'id' => $postid,
+                    'message' => 'Edited meanwhile',
+                    'modified' => time() + 60,
+                ]);
+                return $result;
+            }
+        };
+
+        $report = $repair::adopt_post($post->id, $this->teacher->id);
+
+        $this->assertEquals('Edited meanwhile', $DB->get_field('digestforum_posts', 'message', ['id' => $post->id]));
+        $this->assertEquals(borrowed_files::CONFLICT, $report[0]['status']);
+        $this->assertNull($report[0]['filename']);
+    }
+
+    /**
+     * A single simple discussion forum copies files its intro borrows into the first post, on creation and on edit.
+     */
+    public function test_single_discussion_forum(): void {
+        global $DB;
+        $this->setUser($this->teacher);
+        $forum = $this->getDataGenerator()->create_module('digestforum', [
+            'course' => $this->course->id,
+            'type' => 'single',
+            'intro' => '<p><img src="' . $this->source_url() . '"></p>',
+            'introformat' => FORMAT_HTML,
+        ]);
+        $context = \context_module::instance($forum->cmid);
+        $discussion = $DB->get_record('digestforum_discussions', ['digestforum' => $forum->id], '*', MUST_EXIST);
+        $message = $DB->get_field('digestforum_posts', 'message', ['id' => $discussion->firstpost]);
+        $this->assertEquals('<p><img src="@@PLUGINFILE@@/thank%20you.jpg"></p>', $message);
+        $files = get_file_storage()->get_area_files($context->id, 'mod_digestforum', 'post', $discussion->firstpost, 'id', false);
+        $this->assertCount(1, $files);
+
+        // Editing the forum with another borrowed image copies that too.
+        $this->add_file($this->context, $this->source->id, 'second.jpg', 'SECOND');
+        $record = $DB->get_record('digestforum', ['id' => $forum->id]);
+        $record->coursemodule = $forum->cmid;
+        $record->instance = $forum->id;
+        $record->cmidnumber = '';
+        $record->intro = '<img src="' . \moodle_url::make_pluginfile_url(
+            $this->context->id,
+            'mod_digestforum',
+            'post',
+            $this->source->id,
+            '/',
+            'second.jpg'
+        )->out(false) . '">';
+        digestforum_update_instance($record, null);
+
+        $message = $DB->get_field('digestforum_posts', 'message', ['id' => $discussion->firstpost]);
+        $this->assertEquals('<img src="@@PLUGINFILE@@/second.jpg">', $message);
+        $files = get_file_storage()->get_area_files($context->id, 'mod_digestforum', 'post', $discussion->firstpost, 'id', false);
+        $this->assertCount(2, $files);
+    }
 }

@@ -90,7 +90,7 @@ define('DFORUM_DISCUSSION_UNPINNED', 0);
  * @return int intance id
  */
 function digestforum_add_instance($digestforum, $mform = null) {
-    global $CFG, $DB;
+    global $CFG, $DB, $USER;
 
     require_once($CFG->dirroot . '/mod/digestforum/locallib.php');
 
@@ -141,6 +141,14 @@ function digestforum_add_instance($digestforum, $mform = null) {
                 $post->message,
             );
             $DB->set_field('digestforum_posts', 'message', $post->message, ['id' => $post->id]);
+        }
+
+        // The course module is not linked to the forum yet, so adding the discussion could not copy borrowed files.
+        $firstpostid = $DB->get_field('digestforum_discussions', 'firstpost', ['id' => $discussion->id], MUST_EXIST);
+        $message = $DB->get_field('digestforum_posts', 'message', ['id' => $firstpostid], MUST_EXIST);
+        $adopted = \mod_digestforum\borrowed_files::adopt($message, $modcontext, (int) $firstpostid, (int) $USER->id);
+        if ($adopted !== $message) {
+            $DB->set_field('digestforum_posts', 'message', $adopted, ['id' => $firstpostid]);
         }
     }
 
@@ -285,6 +293,7 @@ function digestforum_update_instance($digestforum, $mform) {
                 $post->message,
             );
         }
+        $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $modcontext, (int) $post->id, (int) $USER->id);
 
         \mod_digestforum\local\entities\post::add_message_counts($post);
         $DB->update_record('digestforum_posts', $post);
