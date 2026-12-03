@@ -280,7 +280,12 @@ final class borrowed_files_test extends \advanced_testcase {
         // The admin can see everything, but the author cannot see group B or the private reply.
         $this->setAdminUser();
         $url = fn(int $postid): string => \moodle_url::make_pluginfile_url(
-            $context->id, 'mod_digestforum', 'post', $postid, '/', "post{$postid}.jpg"
+            $context->id,
+            'mod_digestforum',
+            'post',
+            $postid,
+            '/',
+            "post{$postid}.jpg"
         )->out(false);
         $expected = [$groupbpost => borrowed_files::DENIED, $private->id => borrowed_files::DENIED,
             $public => borrowed_files::COPIED];
