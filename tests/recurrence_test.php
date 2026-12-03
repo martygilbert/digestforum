@@ -405,6 +405,8 @@ final class recurrence_test extends \advanced_testcase {
             private $change;
 
             /**
+             * Remember the change to make.
+             *
              * @param callable $change
              */
             public function __construct(callable $change) {
