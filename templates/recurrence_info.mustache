@@ -26,14 +26,14 @@
     * none
 
     Context variables required for this template:
-    * summary - Text describing the schedule.
+    * summary - HTML describing the schedule.
     * paused - Whether the forum currently does not allow recurring posts.
     * editurl - Optional URL to edit the schedule.
     * cancelurl - Optional URL to cancel the schedule.
 
     Example context (json):
     {
-        "summary": "This post repeats in the digest every 2 days. Repeats left: 3. Next: digest of Friday, 4 December 2026. Last: digest of Wednesday, 9 December 2026.",
+        "summary": "This post repeats every 2 days.<br>Repeats left: 3.<br>Next: Friday, 4 December 2026.<br>Last: Wednesday, 9 December 2026.",
         "paused": false,
         "editurl": "#",
         "cancelurl": "#"
@@ -42,7 +42,7 @@
 <div class="digestforum-recurrence alert alert-info d-flex flex-wrap align-items-center gap-2" role="status">
     <span class="me-auto">
         {{#pix}} i/reload, core {{/pix}}
-        {{summary}}
+        {{{summary}}}
         {{#paused}}<br><strong>{{#str}} recurrencepaused, mod_digestforum {{/str}}</strong>{{/paused}}
     </span>
     {{#editurl}}
