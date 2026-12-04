@@ -41,6 +41,11 @@ class send_user_digests extends \core\task\adhoc_task {
     use \core\task\logging_trait;
 
     /**
+     * @var int The widest an image may be, in pixels: the 600px digest less its own and the posts' padding and borders.
+     */
+    const MAX_IMAGE_WIDTH = 540;
+
+    /**
      * @var \stdClass   A shortcut to $USER.
      */
     protected $recipient;
@@ -510,11 +515,114 @@ class send_user_digests extends \core\task\adhoc_task {
             '.digestforum-digest table { max-width: 100% !important; }'
         );
 
-        return $style . html_writer::div($html, 'digestforum-digest', [
+        $div = html_writer::div($this->fit_images($html), 'digestforum-digest', [
                 'style' => 'max-width: 600px; margin: 0 auto; padding: 16px; ' .
                     'font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, Helvetica, Arial, sans-serif; ' .
                     'font-size: 15px; line-height: 1.5; color: #1d2125;',
             ]);
+
+        // Desktop Outlook ignores max-width, so only it gets a fixed-width table around the digest.
+        return $style .
+            '<!--[if mso]><table role="presentation" width="600" align="center" border="0" cellpadding="0" cellspacing="0">' .
+            '<tr><td><![endif]-->' . $div . '<!--[if mso]></td></tr></table><![endif]-->';
+    }
+
+    /**
+     * Limit the size of every image in the digest without relying on CSS.
+     *
+     * Desktop Outlook ignores CSS sizes and draws an image at its width attribute, or at its full size if it has none.
+     * So an image wider than {@see self::MAX_IMAGE_WIDTH} gets that width and a height in proportion, and every image
+     * gets inline styles so that other clients can still shrink it on small screens.
+     *
+     * @param string $html
+     * @return string
+     */
+    protected function fit_images(string $html): string {
+        return preg_replace_callback('~<img\b[^>]*>~i', function (array $m): string {
+            $tag = $m[0];
+            $width = $this->get_attribute($tag, 'width');
+            $height = $this->get_attribute($tag, 'height');
+            if ($width === null) {
+                $size = $this->get_image_size($this->get_attribute($tag, 'src', false));
+                if ($size) {
+                    [$width, $height] = $size;
+                    $tag = $this->set_attribute($tag, 'width', $width);
+                    $tag = $this->set_attribute($tag, 'height', $height);
+                }
+            }
+            if ($width !== null && $width > self::MAX_IMAGE_WIDTH) {
+                $tag = $this->set_attribute($tag, 'width', self::MAX_IMAGE_WIDTH);
+                if ($height !== null) {
+                    $tag = $this->set_attribute($tag, 'height', (int) round($height * self::MAX_IMAGE_WIDTH / $width));
+                }
+            }
+            if ($width === null || $width > 1) {
+                $style = rtrim((string) $this->get_attribute($tag, 'style', false), '; ');
+                $tag = $this->set_attribute($tag, 'style', ($style === '' ? '' : $style . '; ') . 'max-width: 100%; height: auto;');
+            }
+            return $tag;
+        }, $html);
+    }
+
+    /**
+     * Read an attribute of an HTML tag.
+     *
+     * @param string $tag
+     * @param string $name
+     * @param bool $number Return the value as a whole number of pixels, or null if it is not one.
+     * @return string|int|null
+     */
+    protected function get_attribute(string $tag, string $name, bool $number = true) {
+        if (!preg_match('~\s' . $name . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))~i', $tag, $m)) {
+            return null;
+        }
+        $value = html_entity_decode($m[1] . ($m[2] ?? '') . ($m[3] ?? ''), ENT_QUOTES | ENT_HTML5);
+        if (!$number) {
+            return $value;
+        }
+        return preg_match('~^\s*(\d+)\s*(?:px)?\s*$~i', $value, $n) && $n[1] > 0 ? (int) $n[1] : null;
+    }
+
+    /**
+     * Set an attribute of an HTML tag, replacing any value it had.
+     *
+     * @param string $tag
+     * @param string $name
+     * @param string|int $value
+     * @return string
+     */
+    protected function set_attribute(string $tag, string $name, $value): string {
+        $attribute = ' ' . $name . '="' . s($value) . '"';
+        $pattern = '~\s' . $name . '\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)~i';
+        if (preg_match($pattern, $tag)) {
+            return preg_replace($pattern, $attribute, $tag, 1);
+        }
+        return preg_replace('~\s*/?>$~', $attribute . '$0', $tag, 1);
+    }
+
+    /**
+     * The size of an image stored in a digestforum post, from its link.
+     *
+     * @param string|null $src
+     * @return int[]|null Width and height in pixels, or null if the link is not to a post image on this site.
+     */
+    protected function get_image_size(?string $src): ?array {
+        global $CFG;
+
+        $root = preg_quote(rtrim($CFG->wwwroot, '/'), '~');
+        $pattern = '~^' . $root . '/(?:pluginfile\.php|tokenpluginfile\.php/[0-9a-f]+)' .
+            '/(\d+)/mod_digestforum/(post|attachment)/(\d+)(/[^?#]+)~';
+        if ($src === null || !preg_match($pattern, $src, $m)) {
+            return null;
+        }
+        $parts = array_map('rawurldecode', explode('/', ltrim($m[4], '/')));
+        $filename = array_pop($parts);
+        $filepath = $parts ? '/' . implode('/', $parts) . '/' : '/';
+        $file = get_file_storage()->get_file((int) $m[1], 'mod_digestforum', $m[2], (int) $m[3], $filepath, $filename);
+        if (!$file || !$file->is_valid_image() || !($info = $file->get_imageinfo())) {
+            return null;
+        }
+        return [(int) $info['width'], (int) $info['height']];
     }
 
     /**
