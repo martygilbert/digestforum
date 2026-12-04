@@ -994,7 +994,7 @@ final class mail_test extends \advanced_testcase {
             '<p>Welcome to Moodle, '
             . '<img src="https://www.example.com/moodle/tokenpluginfile.php/[^/]*/\d+/mod_digestforum/post/\d+/'
                 . 'Screen%20Shot%202016-03-22%20at%205\.54\.36%20AM%20%281%29\.png"'
-                . ' alt="" width="200" height="393" class="img-fluid" />!</p>',
+                . ' alt="" width="200" height="393" class="img-fluid" style="max-width: 100%; height: auto;" />!</p>',
             '>Love Moodle'];
         $htmlcases['HTML mail with text+image message i.e. @@PLUGINFILE@@ token handling'] = ['data' => $newcase];
 
