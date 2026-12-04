@@ -372,6 +372,13 @@ if ($move == -1 && confirm_sesskey()) {
     echo $OUTPUT->notification(get_string('discussionmoved', 'digestforum', $digestforumname), 'notifysuccess');
 }
 
+echo \mod_digestforum\recurrence::render_info(
+    $discussion->get_id(),
+    $digestforum->get_id(),
+    $discussion->get_user_id(),
+    $modcontext
+);
+
 echo $discussionrenderer->render($USER, $post, $replies);
 echo $OUTPUT->footer();
 

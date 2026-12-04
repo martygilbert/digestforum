@@ -134,6 +134,16 @@ class provider implements
             'timemodified' => 'privacy:metadata:digestforum_queue:timemodified',
         ], 'privacy:metadata:digestforum_queue');
 
+        // The 'digestforum_recurrences' table stores schedules for re-sending a discussion's first post.
+        $items->add_database_table('digestforum_recurrences', [
+            'userid' => 'privacy:metadata:digestforum_recurrences:userid',
+            'usermodified' => 'privacy:metadata:digestforum_recurrences:usermodified',
+            'intervaldays' => 'privacy:metadata:digestforum_recurrences:intervaldays',
+            'nextrun' => 'privacy:metadata:digestforum_recurrences:nextrun',
+            'repeatsleft' => 'privacy:metadata:digestforum_recurrences:repeatsleft',
+            'timemodified' => 'privacy:metadata:digestforum_recurrences:timemodified',
+        ], 'privacy:metadata:digestforum_recurrences');
+
         // The 'digestforum_grades' table stores grade data.
         $items->add_database_table('digestforum_grades', [
             'userid' => 'privacy:metadata:digestforum_grades:userid',
@@ -198,6 +208,23 @@ class provider implements
                  WHERE p.userid = :userid
         ";
         $contextlist->add_from_sql($sql, $params);
+
+        // Recurring post schedules.
+        $sql = "SELECT c.id
+                  FROM {context} c
+                  JOIN {course_modules} cm ON cm.id = c.instanceid AND c.contextlevel = :contextlevel
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+                  JOIN {digestforum} f ON f.id = cm.instance
+                  JOIN {digestforum_discussions} d ON d.digestforum = f.id
+                  JOIN {digestforum_recurrences} r ON r.discussionid = d.id
+                 WHERE r.userid = :recuserid OR r.usermodified = :recusermodified
+        ";
+        $contextlist->add_from_sql($sql, [
+            'modname' => 'digestforum',
+            'contextlevel' => CONTEXT_MODULE,
+            'recuserid' => $userid,
+            'recusermodified' => $userid,
+        ]);
 
         // Forum digest records.
         $sql = "SELECT c.id
@@ -318,6 +345,17 @@ class provider implements
                   JOIN {digestforum_posts} p ON d.id = p.discussion
                  WHERE cm.id = :instanceid";
         $userlist->add_from_sql('userid', $sql, $params);
+
+        // Recurring post schedules.
+        $sql = "SELECT r.userid, r.usermodified
+                  FROM {course_modules} cm
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modulename
+                  JOIN {digestforum} f ON f.id = cm.instance
+                  JOIN {digestforum_discussions} d ON d.digestforum = f.id
+                  JOIN {digestforum_recurrences} r ON r.discussionid = d.id
+                 WHERE cm.id = :instanceid";
+        $userlist->add_from_sql('userid', $sql, $params);
+        $userlist->add_from_sql('usermodified', $sql, $params);
 
         // Forum post ratings.
         $sql = "SELECT p.id
@@ -669,6 +707,9 @@ class provider implements
             // Store all discussion data for this digestforum.
             static::export_discussion_data($userid, $mappings);
 
+            // Store recurring post schedules the user created or changed.
+            static::export_recurrence_data($userid, $mappings);
+
             // Store all post data for this digestforum.
             static::export_all_posts($userid, $mappings);
         }
@@ -741,6 +782,48 @@ class provider implements
         $discussions->close();
 
         return $digestforumswithdata;
+    }
+
+    /**
+     * Store recurring post schedules that the user created or last changed.
+     *
+     * @param   int         $userid The userid of the user whose data is to be exported.
+     * @param   array       $mappings A list of mappings from digestforumid => contextid.
+     */
+    protected static function export_recurrence_data(int $userid, array $mappings) {
+        global $DB;
+
+        [$digestforuminsql, $digestforumparams] = $DB->get_in_or_equal(array_keys($mappings), SQL_PARAMS_NAMED);
+        $sql = "SELECT r.*, d.name, d.digestforum, g.name AS groupname
+                  FROM {digestforum_recurrences} r
+                  JOIN {digestforum_discussions} d ON d.id = r.discussionid
+             LEFT JOIN {groups} g ON g.id = d.groupid
+                 WHERE d.digestforum {$digestforuminsql}
+                   AND (r.userid = :recuserid OR r.usermodified = :recusermodified)";
+        $params = $digestforumparams + ['recuserid' => $userid, 'recusermodified' => $userid];
+
+        $recurrences = $DB->get_recordset_sql($sql, $params);
+        foreach ($recurrences as $recurrence) {
+            $context = \context::instance_by_id($mappings[$recurrence->digestforum]);
+            $discussion = (object) [
+                'id' => $recurrence->discussionid,
+                'name' => $recurrence->name,
+                'groupname' => $recurrence->groupname,
+            ];
+            $data = (object) [
+                'intervaldays' => $recurrence->intervaldays,
+                'nextrun' => transform::datetime($recurrence->nextrun),
+                'repeatsleft' => $recurrence->repeatsleft,
+                'timemodified' => transform::datetime($recurrence->timemodified),
+                'scheduled_by_you' => transform::yesno($recurrence->userid == $userid),
+                'last_changed_by_you' => transform::yesno($recurrence->usermodified == $userid),
+            ];
+            writer::with_context($context)->export_data(
+                array_merge(static::get_discussion_area($discussion), [get_string('recurrence', 'mod_digestforum')]),
+                $data
+            );
+        }
+        $recurrences->close();
     }
 
     /**
@@ -1263,6 +1346,14 @@ class provider implements
             ]
         );
 
+        $DB->delete_records_select(
+            'digestforum_recurrences',
+            "discussionid IN (SELECT id FROM {digestforum_discussions} WHERE digestforum = :digestforum)",
+            [
+                'digestforum' => $digestforumid,
+            ]
+        );
+
         $DB->delete_records('digestforum_discussion_subs', ['digestforum' => $digestforumid]);
         $DB->delete_records('digestforum_discussions', ['digestforum' => $digestforumid]);
 
@@ -1324,6 +1415,18 @@ class provider implements
                 'digestforum' => $digestforum->id,
                 'userid' => $userid,
             ]);
+
+            // Stop re-sending the user's posts, and forget them as the last editor of other schedules.
+            $recurrenceparams = ['digestforumid' => $digestforum->id, 'userid' => $userid];
+            $indiscussions = "discussionid IN (SELECT id FROM {digestforum_discussions} WHERE digestforum = :digestforumid)";
+            $DB->delete_records_select('digestforum_recurrences', "userid = :userid AND {$indiscussions}", $recurrenceparams);
+            $DB->set_field_select(
+                'digestforum_recurrences',
+                'usermodified',
+                0,
+                "usermodified = :userid AND {$indiscussions}",
+                $recurrenceparams
+            );
 
             // Handle any advanced grading method data first.
             $grades = $DB->get_records('digestforum_grades', ['digestforum' => $digestforum->id, 'userid' => $user->id]);
@@ -1412,6 +1515,17 @@ class provider implements
             $params
         );
         $DB->delete_records_select('digestforum_discussion_subs', "digestforum = :digestforumid AND userid {$userinsql}", $params);
+
+        // Stop re-sending these users' posts, and forget them as the last editor of other schedules.
+        $indiscussions = "discussionid IN (SELECT id FROM {digestforum_discussions} WHERE digestforum = :digestforumid)";
+        $DB->delete_records_select('digestforum_recurrences', "userid {$userinsql} AND {$indiscussions}", $params);
+        $DB->set_field_select(
+            'digestforum_recurrences',
+            'usermodified',
+            0,
+            "usermodified {$userinsql} AND {$indiscussions}",
+            $params
+        );
 
         // Do not delete discussion or digestforum posts.
         // Instead update them to reflect that the content has been deleted.

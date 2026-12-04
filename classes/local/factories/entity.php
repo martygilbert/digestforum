@@ -104,7 +104,10 @@ class entity {
             $record->lockdiscussionafter,
             $record->duedate,
             $record->cutoffdate,
-            $record->showimmediately
+            $record->showimmediately,
+            $record->allowrecurring ?? true,
+            $record->recurringmininterval ?? 0,
+            $record->recurringmaxrepeats ?? 0
         );
     }
 

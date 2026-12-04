@@ -67,6 +67,9 @@ class backup_digestforum_activity_structure_step extends backup_activity_structu
             'lockdiscussionafter',
             'grade_digestforum',
             'showimmediately',
+            'allowrecurring',
+            'recurringmininterval',
+            'recurringmaxrepeats',
         ]);
 
         $discussions = new backup_nested_element('discussions');
@@ -90,6 +93,18 @@ class backup_digestforum_activity_structure_step extends backup_activity_structu
 
         $rating = new backup_nested_element('rating', ['id'], [
             'component', 'ratingarea', 'scaleid', 'value', 'userid', 'timecreated', 'timemodified']);
+
+        $recurrences = new backup_nested_element('recurrences');
+
+        $recurrence = new backup_nested_element('recurrence', ['id'], [
+            'intervaldays',
+            'nextrun',
+            'repeatsleft',
+            'userid',
+            'usermodified',
+            'timecreated',
+            'timemodified',
+        ]);
 
         $discussionsubs = new backup_nested_element('discussion_subs');
 
@@ -162,6 +177,9 @@ class backup_digestforum_activity_structure_step extends backup_activity_structu
         $discussion->add_child($discussionsubs);
         $discussionsubs->add_child($discussionsub);
 
+        $discussion->add_child($recurrences);
+        $recurrences->add_child($recurrence);
+
         // Define sources.
 
         $digestforum->set_source_table('digestforum', ['id' => backup::VAR_ACTIVITYID]);
@@ -179,6 +197,7 @@ class backup_digestforum_activity_structure_step extends backup_activity_structu
             // Need posts ordered by id so parents are always before childs on restore.
             $post->set_source_table('digestforum_posts', ['discussion' => backup::VAR_PARENTID], 'id ASC');
             $discussionsub->set_source_table('digestforum_discussion_subs', ['discussion' => backup::VAR_PARENTID]);
+            $recurrence->set_source_table('digestforum_recurrences', ['discussionid' => backup::VAR_PARENTID]);
 
             $subscription->set_source_table('digestforum_subscriptions', ['digestforum' => backup::VAR_PARENTID]);
             $digest->set_source_table('digestforum_digests', ['digestforum' => backup::VAR_PARENTID]);
@@ -218,6 +237,10 @@ class backup_digestforum_activity_structure_step extends backup_activity_structu
         $post->annotate_ids('user', 'userid');
 
         $discussionsub->annotate_ids('user', 'userid');
+
+        $recurrence->annotate_ids('user', 'userid');
+
+        $recurrence->annotate_ids('user', 'usermodified');
 
         $rating->annotate_ids('scale', 'scaleid');
 

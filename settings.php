@@ -225,6 +225,24 @@ if ($ADMIN->fulltree) {
         1
     ));
 
+    // Minimum number of days between repeats of a recurring post.
+    $settings->add(new admin_setting_configtext(
+        'digestforum_recurringmininterval',
+        get_string('recurringmininterval', 'digestforum'),
+        get_string('configrecurringmininterval', 'digestforum'),
+        2,
+        PARAM_INT
+    ));
+
+    // Maximum number of times a recurring post can be re-sent.
+    $settings->add(new admin_setting_configtext(
+        'digestforum_recurringmaxrepeats',
+        get_string('recurringmaxrepeats', 'digestforum'),
+        get_string('configrecurringmaxrepeats', 'digestforum', \mod_digestforum\recurrence::MAX_REPEATS),
+        5,
+        PARAM_INT
+    ));
+
     $settings->add(new admin_setting_heading(
         'defaultsettings',
         get_string('announcementsettings', 'mod_digestforum'),
