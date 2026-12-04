@@ -207,6 +207,48 @@ class mod_digestforum_post_form extends moodleform {
                 $mform->setConstants(['timestart' => 0, 'timeend' => 0]);
             }
 
+            if (
+                empty($post->id) && empty($post->parent) && $digestforum->type != 'single' &&
+                \mod_digestforum\recurrence::can_schedule($digestforum->id, $modcontext)
+            ) {
+                $mform->addElement('header', 'recurrencehdr', get_string('recurrence', 'digestforum'));
+
+                $mform->addElement('advcheckbox', 'recurenabled', get_string('recurenabled', 'digestforum'));
+                $mform->addHelpButton('recurenabled', 'recurenabled', 'digestforum');
+
+                $mform->addElement(
+                    'select',
+                    'recurinterval',
+                    get_string('recurinterval', 'digestforum'),
+                    \mod_digestforum\recurrence::get_interval_options($digestforum->id)
+                );
+                $mininterval = \mod_digestforum\recurrence::get_min_interval($digestforum->id);
+                $mform->setDefault('recurinterval', $mininterval);
+                $mform->hideIf('recurinterval', 'recurenabled', 'notchecked');
+
+                $mform->addElement(
+                    'select',
+                    'recurrepeats',
+                    get_string('recurrepeats', 'digestforum'),
+                    \mod_digestforum\recurrence::get_repeat_options($digestforum->id)
+                );
+                $mform->addHelpButton('recurrepeats', 'recurrepeats', 'digestforum');
+                $maxrepeats = \mod_digestforum\recurrence::get_max_repeats($digestforum->id);
+                $mform->setDefault('recurrepeats', $maxrepeats);
+                $mform->hideIf('recurrepeats', 'recurenabled', 'notchecked');
+
+                \mod_digestforum\recurrence::add_last_repeat_preview(
+                    $mform,
+                    'recurinterval',
+                    'recurrepeats',
+                    $mininterval,
+                    $maxrepeats,
+                    null,
+                    true
+                );
+                $mform->hideIf('recurlast', 'recurenabled', 'notchecked');
+            }
+
             if (core_tag_tag::is_enabled('mod_digestforum', 'digestforum_posts')) {
                 $mform->addElement('header', 'tagshdr', get_string('tags', 'tag'));
 
@@ -299,6 +341,15 @@ class mod_digestforum_post_form extends moodleform {
         }
         if (empty($data['subject'])) {
             $errors['subject'] = get_string('erroremptysubject', 'digestforum');
+        }
+        if (!empty($data['recurenabled'])) {
+            $errors += \mod_digestforum\recurrence::validate_schedule(
+                (int) $data['recurinterval'],
+                (int) $data['recurrepeats'],
+                'recurinterval',
+                'recurrepeats',
+                (int) $data['digestforum']
+            );
         }
         return $errors;
     }

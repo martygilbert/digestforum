@@ -446,6 +446,57 @@ final class maildigest_test extends \advanced_testcase {
     }
 
     /**
+     * Images wider than the digest are shrunk with HTML attributes, which desktop Outlook follows, not just CSS.
+     */
+    public function test_cron_digest_fits_images(): void {
+        global $DB;
+
+        $this->resetAfterTest(true);
+
+        $userhelper = $this->helper_setup_user_in_course();
+        $user = $userhelper->user;
+        $DB->set_field('user', 'mailformat', 1, ['id' => $user->id]);
+        $digestforum1 = $userhelper->digestforums->digestforum1;
+
+        $message = '<p><img src="https://example.com/poster.jpg" alt="Wide" width="2660" height="2053"></p>' .
+            '<p><img src="https://example.com/small.png" alt="Small" width="500" height="504"></p>' .
+            '<p><img src="@@PLUGINFILE@@/unsized.png" alt="Unsized"></p>';
+        [$discussion, $post] = $this->helper_post_to_digestforum($digestforum1, $user, [
+            'mailnow' => 1,
+            'message' => $message,
+            'messageformat' => FORMAT_HTML,
+        ]);
+
+        // A stored image with no size in the post: it is read from the file.
+        $image = imagecreatetruecolor(1200, 600);
+        ob_start();
+        imagepng($image);
+        $png = ob_get_clean();
+        $cm = get_coursemodule_from_instance('digestforum', $digestforum1->id);
+        get_file_storage()->create_file_from_string([
+            'contextid' => \context_module::instance($cm->id)->id,
+            'component' => 'mod_digestforum',
+            'filearea' => 'post',
+            'itemid' => $post->id,
+            'filepath' => '/',
+            'filename' => 'unsized.png',
+        ], $png);
+
+        $this->queue_tasks_and_assert([(object) ['userid' => $user->id, 'digests' => 1]]);
+        $this->send_digests_and_assert($user, [$digestforum1->id => [$post]]);
+
+        $messages = $this->messagesink->get_messages_by_component('mod_digestforum');
+        $this->assertCount(1, $messages);
+        $html = reset($messages)->fullmessagehtml;
+
+        $this->assertMatchesRegularExpression('~<img[^>]*alt="Wide"[^>]*width="540" height="417"~', $html);
+        $this->assertMatchesRegularExpression('~<img[^>]*alt="Small"[^>]*width="500" height="504"~', $html);
+        $this->assertMatchesRegularExpression('~<img[^>]*alt="Unsized"[^>]*width="540"[^>]*height="270"~', $html);
+        $this->assertEquals(3, substr_count($html, 'style="max-width: 100%; height: auto;"'));
+        $this->assertStringContainsString('<!--[if mso]><table role="presentation" width="600"', $html);
+    }
+
+    /**
      * Plain text digests are still recorded in the tracker, but have no tracking image.
      */
     public function test_cron_digest_tracker_plaintext(): void {

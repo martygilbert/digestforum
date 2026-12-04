@@ -180,6 +180,36 @@ class mod_digestforum_mod_form extends moodleform_mod {
         $mform->addHelpButton('lockdiscussionafter', 'lockdiscussionafter', 'digestforum');
         $mform->disabledIf('lockdiscussionafter', 'type', 'eq', 'single');
 
+        $mform->addElement('header', 'recurringpostshdr', get_string('recurringposts', 'digestforum'));
+        $mform->addElement('selectyesno', 'allowrecurring', get_string('allowrecurring', 'digestforum'));
+        $mform->addHelpButton('allowrecurring', 'allowrecurring', 'digestforum');
+        $mform->setDefault('allowrecurring', 1);
+        $mform->disabledIf('allowrecurring', 'type', 'eq', 'single');
+
+        // The forum minimum can be stricter than the site minimum, never looser.
+        $mform->addElement(
+            'select',
+            'recurringmininterval',
+            get_string('recurringmininterval', 'digestforum'),
+            \mod_digestforum\recurrence::get_interval_options()
+        );
+        $mform->addHelpButton('recurringmininterval', 'recurringmininterval', 'digestforum');
+        $mform->setDefault('recurringmininterval', \mod_digestforum\recurrence::get_site_min_interval());
+        $mform->hideIf('recurringmininterval', 'allowrecurring', 'eq', 0);
+        $mform->hideIf('recurringmininterval', 'type', 'eq', 'single');
+
+        // The forum maximum can be stricter (lower) than the site maximum, never looser.
+        $mform->addElement(
+            'select',
+            'recurringmaxrepeats',
+            get_string('recurringmaxrepeats', 'digestforum'),
+            \mod_digestforum\recurrence::get_repeat_options()
+        );
+        $mform->addHelpButton('recurringmaxrepeats', 'recurringmaxrepeats', 'digestforum');
+        $mform->setDefault('recurringmaxrepeats', \mod_digestforum\recurrence::get_site_max_repeats());
+        $mform->hideIf('recurringmaxrepeats', 'allowrecurring', 'eq', 0);
+        $mform->hideIf('recurringmaxrepeats', 'type', 'eq', 'single');
+
         // -------------------------------------------------------------------------------
         $mform->addElement('header', 'blockafterheader', get_string('blockafter', 'digestforum'));
         $options = [];
@@ -347,6 +377,28 @@ class mod_digestforum_mod_form extends moodleform_mod {
             }
         }
 
+        if (
+            !empty($data['allowrecurring']) && isset($data['recurringmininterval']) &&
+            $data['recurringmininterval'] < \mod_digestforum\recurrence::get_site_min_interval()
+        ) {
+            $errors['recurringmininterval'] = get_string(
+                'recurintervalinvalid',
+                'digestforum',
+                \mod_digestforum\recurrence::get_site_min_interval()
+            );
+        }
+        if (
+            !empty($data['allowrecurring']) && isset($data['recurringmaxrepeats']) &&
+            ($data['recurringmaxrepeats'] < 1 ||
+                $data['recurringmaxrepeats'] > \mod_digestforum\recurrence::get_site_max_repeats())
+        ) {
+            $errors['recurringmaxrepeats'] = get_string(
+                'recurrepeatsinvalid',
+                'digestforum',
+                \mod_digestforum\recurrence::get_site_max_repeats()
+            );
+        }
+
         $this->validation_digestforum_grade($data, $files, $errors);
 
         return $errors;
@@ -407,6 +459,18 @@ class mod_digestforum_mod_form extends moodleform_mod {
     #[\Override]
     public function data_preprocessing(&$defaultvalues) {
         parent::data_preprocessing($defaultvalues);
+
+        // A stored 0 (or a value below a since-raised site minimum) means the site minimum applies.
+        if (array_key_exists('recurringmininterval', $defaultvalues)) {
+            $defaultvalues['recurringmininterval'] = \mod_digestforum\recurrence::get_min_interval(
+                empty($defaultvalues['id']) ? null : (int) $defaultvalues['id']
+            );
+        }
+        if (array_key_exists('recurringmaxrepeats', $defaultvalues)) {
+            $defaultvalues['recurringmaxrepeats'] = \mod_digestforum\recurrence::get_max_repeats(
+                empty($defaultvalues['id']) ? null : (int) $defaultvalues['id']
+            );
+        }
 
         $suffix = $this->get_suffix();
         $completiondiscussionsenabledel = 'completiondiscussionsenabled' . $suffix;

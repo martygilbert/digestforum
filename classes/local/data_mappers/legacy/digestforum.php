@@ -73,6 +73,9 @@ class digestforum {
                 'duedate' => $digestforum->get_due_date(),
                 'cutoffdate' => $digestforum->get_cutoff_date(),
                 'showimmediately' => $digestforum->get_showimmediately(),
+                'allowrecurring' => (int) $digestforum->get_allowrecurring(),
+                'recurringmininterval' => $digestforum->get_recurring_min_interval(),
+                'recurringmaxrepeats' => $digestforum->get_recurring_max_repeats(),
             ];
         }, $digestforums);
     }

@@ -1,6 +1,16 @@
 name: Moodle Plugin CI
 
-on: [push, pull_request]
+on:
+  # Pull requests run once per push, testing the branch merged into its base. Pushes only run on long-lived branches.
+  push:
+    branches: [main, DIGEST_53_STABLE]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same pull request or branch cancels the run it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -90,7 +90,7 @@ define('DFORUM_DISCUSSION_UNPINNED', 0);
  * @return int intance id
  */
 function digestforum_add_instance($digestforum, $mform = null) {
-    global $CFG, $DB;
+    global $CFG, $DB, $USER;
 
     require_once($CFG->dirroot . '/mod/digestforum/locallib.php');
 
@@ -141,6 +141,26 @@ function digestforum_add_instance($digestforum, $mform = null) {
                 $post->message,
             );
             $DB->set_field('digestforum_posts', 'message', $post->message, ['id' => $post->id]);
+        }
+
+        // The course module is not linked to the forum yet, so adding the discussion could not copy borrowed files.
+        $firstpostid = $DB->get_field('digestforum_discussions', 'firstpost', ['id' => $discussion->id], MUST_EXIST);
+        $message = $DB->get_field('digestforum_posts', 'message', ['id' => $firstpostid], MUST_EXIST);
+        $adopted = \mod_digestforum\borrowed_files::adopt($message, $modcontext, (int) $firstpostid, (int) $USER->id);
+        if ($adopted !== $message) {
+            $DB->set_field('digestforum_posts', 'message', $adopted, ['id' => $firstpostid]);
+
+            // The intro must match, or saving the settings later brings the borrowed links back.
+            $digestforum->intro = $adopted;
+            $DB->set_field('digestforum', 'intro', $adopted, ['id' => $digestforum->id]);
+            $targets = [[$modcontext->id, 'mod_digestforum', 'intro', 0]];
+            // When added from the form, the intro's files are replaced from its draft area after this function returns.
+            if ($draftid = file_get_submitted_draft_itemid('introeditor')) {
+                $targets[] = [context_user::instance($USER->id)->id, 'user', 'draft', $draftid];
+            }
+            foreach ($targets as $target) {
+                \mod_digestforum\borrowed_files::copy_post_files($adopted, $modcontext, (int) $firstpostid, ...$target);
+            }
         }
     }
 
@@ -285,6 +305,21 @@ function digestforum_update_instance($digestforum, $mform) {
                 $post->message,
             );
         }
+        $adopted = \mod_digestforum\borrowed_files::adopt($post->message, $modcontext, (int) $post->id, (int) $USER->id);
+        if ($adopted !== $post->message) {
+            // The intro must match, or saving the settings again brings the borrowed links back.
+            $post->message = $adopted;
+            $digestforum->intro = $adopted;
+            \mod_digestforum\borrowed_files::copy_post_files(
+                $adopted,
+                $modcontext,
+                (int) $post->id,
+                $modcontext->id,
+                'mod_digestforum',
+                'intro',
+                0
+            );
+        }
 
         \mod_digestforum\local\entities\post::add_message_counts($post);
         $DB->update_record('digestforum_posts', $post);
@@ -293,6 +328,11 @@ function digestforum_update_instance($digestforum, $mform) {
     }
 
     $DB->update_record('digestforum', $digestforum);
+
+    if (!empty($olddigestforum->allowrecurring) && isset($digestforum->allowrecurring) && empty($digestforum->allowrecurring)) {
+        // Nothing is re-sent while recurring posts are off, including repeats already queued for the next digest.
+        \mod_digestforum\recurrence::withdraw_queued_repeats_for_forum((int) $digestforum->id);
+    }
 
     $modcontext = context_module::instance($digestforum->coursemodule);
     if (
@@ -621,7 +661,8 @@ function digestforum_print_recent_activity($course, $viewfullnames, $timestart) 
                                               f.trackingtype, f.rsstype, f.rssarticles, f.timemodified, f.warnafter, f.blockafter,
                                               f.blockperiod, f.completiondiscussions, f.completionreplies, f.completionposts,
                                               f.displaywordcount, f.lockdiscussionafter, f.grade_digestforum_notify,
-                                              f.showimmediately,
+                                              f.showimmediately, f.allowrecurring, f.recurringmininterval,
+                                              f.recurringmaxrepeats,
                                               d.name AS discussionname, d.firstpost, d.userid AS discussionstarter,
                                               d.assessed AS discussionassessed, d.timemodified, d.usermodified, d.digestforum,
                                               d.groupid,
@@ -717,6 +758,9 @@ function digestforum_print_recent_activity($course, $viewfullnames, $timestart) 
                 'lockdiscussionafter' => $post->lockdiscussionafter,
                 'grade_digestforum_notify' => $post->grade_digestforum_notify,
                 'showimmediately' => $post->showimmediately,
+                'allowrecurring' => $post->allowrecurring,
+                'recurringmininterval' => $post->recurringmininterval,
+                'recurringmaxrepeats' => $post->recurringmaxrepeats,
             ];
             // Build the digestforum entity from the factory.
             $digestforumentity = $entityfactory->get_digestforum_from_stdclass(
@@ -3031,6 +3075,7 @@ function digestforum_add_new_post($post, $mform, $unused = null) {
         mod_digestforum_post_form::editor_options($context, null),
         $post->message
     );
+    $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $context, $post->id, $USER->id);
     $DB->set_field('digestforum_posts', 'message', $post->message, ['id' => $post->id]);
     digestforum_add_attachment($post, $digestforum, $cm, $mform);
 
@@ -3119,6 +3164,7 @@ function digestforum_update_post($newpost, $mform, $unused = null) {
     }
     $post->modified = time();
 
+    $oldtimestart = (int) $discussion->timestart;
     if (!$post->parent) {
         // Post is a discussion starter - update discussion title and times too.
         $discussion->name      = $post->subject;
@@ -3138,10 +3184,14 @@ function digestforum_update_post($newpost, $mform, $unused = null) {
         mod_digestforum_post_form::editor_options($context, $post->id),
         $post->message
     );
+    $post->message = \mod_digestforum\borrowed_files::adopt($post->message, $context, $post->id, $USER->id);
     \mod_digestforum\local\entities\post::add_message_counts($post);
     $DB->update_record('digestforum_posts', $post);
     // Note: Discussion modified time/user are intentionally not updated, to enable them to track the latest new post.
     $DB->update_record('digestforum_discussions', $discussion);
+    if (!$post->parent) {
+        \mod_digestforum\recurrence::move_for_display_start($discussion->id, $oldtimestart, (int) $discussion->timestart);
+    }
 
     digestforum_add_attachment($post, $digestforum, $cm, $mform);
 
@@ -3212,19 +3262,25 @@ function digestforum_add_discussion($discussion, $mform = null, $unused = null, 
     $post->id = $DB->insert_record("digestforum_posts", $post);
 
     // Ideally the calling code would always pass a $cm to this function.
-    if (!empty($cm->id) && !empty($discussion->itemid)) {
+    if (!empty($cm->id)) {
         // In "single simple discussions" this may not exist yet.
         $context = context_module::instance($cm->id);
-        $text = file_save_draft_area_files(
-            $discussion->itemid,
-            $context->id,
-            'mod_digestforum',
-            'post',
-            $post->id,
-            mod_digestforum_post_form::editor_options($context, null),
-            $post->message
-        );
-        $DB->set_field('digestforum_posts', 'message', $text, ['id' => $post->id]);
+        $text = $post->message;
+        if (!empty($discussion->itemid)) {
+            $text = file_save_draft_area_files(
+                $discussion->itemid,
+                $context->id,
+                'mod_digestforum',
+                'post',
+                $post->id,
+                mod_digestforum_post_form::editor_options($context, null),
+                $text
+            );
+        }
+        $text = \mod_digestforum\borrowed_files::adopt($text, $context, $post->id, $userid);
+        if (!empty($discussion->itemid) || $text !== $post->message) {
+            $DB->set_field('digestforum_posts', 'message', $text, ['id' => $post->id]);
+        }
     }
 
     // Now do the main entry for the discussion, linking to this first post.
@@ -3302,6 +3358,7 @@ function digestforum_delete_discussion($discussion, $fulldelete, $course, $cm, $
 
     // Discussion subscriptions must be removed before discussions because of key constraints.
     $DB->delete_records('digestforum_discussion_subs', ['discussion' => $discussion->id]);
+    \mod_digestforum\recurrence::delete_for_discussion($discussion->id);
     if (!$DB->delete_records("digestforum_discussions", ["id" => $discussion->id])) {
         $result = false;
     }
@@ -3883,15 +3940,22 @@ function digestforum_user_can_see_timed_discussion($discussion, $user, $context)
  * @param object $discussion
  * @param object $cm
  * @param object $context
+ * @param object|null $user The user to check, or null for the current user
  * @return boolean returns true if they can view post, false otherwise
  */
-function digestforum_user_can_see_group_discussion($discussion, $cm, $context) {
+function digestforum_user_can_see_group_discussion($discussion, $cm, $context, $user = null) {
+    global $USER;
+
+    if (empty($user) || empty($user->id)) {
+        $user = $USER;
+    }
 
     // If it's a grouped discussion, make sure the user is a member.
     if ($discussion->groupid > 0) {
         $groupmode = groups_get_activity_groupmode($cm);
         if ($groupmode == SEPARATEGROUPS) {
-            return groups_is_member($discussion->groupid) || has_capability('moodle/site:accessallgroups', $context);
+            return groups_is_member($discussion->groupid, $user->id)
+                || has_capability('moodle/site:accessallgroups', $context, $user);
         }
     }
 
@@ -3931,7 +3995,7 @@ function digestforum_user_can_see_discussion($digestforum, $discussion, $context
         throw new \moodle_exception('invalidcoursemodule');
     }
 
-    if (!has_capability('mod/digestforum:viewdiscussion', $context)) {
+    if (!has_capability('mod/digestforum:viewdiscussion', $context, $user)) {
         return false;
     }
 
@@ -3939,7 +4003,7 @@ function digestforum_user_can_see_discussion($digestforum, $discussion, $context
         return false;
     }
 
-    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $context)) {
+    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $context, $user)) {
         return false;
     }
 
@@ -4009,12 +4073,13 @@ function digestforum_user_can_see_post($digestforum, $discussion, $post, $user =
         !$canviewdiscussion && !has_all_capabilities(
             ['moodle/user:viewdetails', 'moodle/user:readuserposts'],
             context_user::instance($post->userid),
+            $user
         )
     ) {
         return false;
     }
 
-    if (!digestforum_post_is_visible_privately($post, $cm)) {
+    if (!digestforum_post_is_visible_privately($post, $cm, $user)) {
         return false;
     }
 
@@ -4032,7 +4097,7 @@ function digestforum_user_can_see_post($digestforum, $discussion, $post, $user =
         return false;
     }
 
-    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $modcontext)) {
+    if (!digestforum_user_can_see_group_discussion($discussion, $cm, $modcontext, $user)) {
         return false;
     }
 
@@ -5254,6 +5319,9 @@ function digestforum_reset_userdata($data) {
 
         // Remove posts from queue.
         $DB->delete_records_select('digestforum_queue', "discussionid IN ($discussionssql)", $params);
+
+        // Remove recurring post schedules.
+        $DB->delete_records_select('digestforum_recurrences', "discussionid IN ($discussionssql)", $params);
 
         // All posts - initial posts must be kept in single simple discussion digestforums.
         // First all children.
@@ -6797,10 +6865,15 @@ function mod_digestforum_get_completion_active_rule_descriptions($cm) {
  *
  * @param   stdClass    $post   The post to check.
  * @param   cm_info     $cm     The context module instance.
+ * @param   stdClass|null $user The user to check, or null for the current user.
  * @return  bool                Whether the post is visible in terms of private reply configuration.
  */
-function digestforum_post_is_visible_privately($post, $cm) {
+function digestforum_post_is_visible_privately($post, $cm, $user = null) {
     global $USER;
+
+    if (empty($user) || empty($user->id)) {
+        $user = $USER;
+    }
 
     if (!empty($post->privatereplyto)) {
         // Allow the user to see the private reply if:
@@ -6808,9 +6881,9 @@ function digestforum_post_is_visible_privately($post, $cm) {
         // * they are the author; or
         // * they are the intended recipient.
         $cansee = false;
-        $cansee = $cansee || ($post->userid == $USER->id);
-        $cansee = $cansee || ($post->privatereplyto == $USER->id);
-        $cansee = $cansee || has_capability('mod/digestforum:readprivatereplies', context_module::instance($cm->id));
+        $cansee = $cansee || ($post->userid == $user->id);
+        $cansee = $cansee || ($post->privatereplyto == $user->id);
+        $cansee = $cansee || has_capability('mod/digestforum:readprivatereplies', context_module::instance($cm->id), $user);
         return $cansee;
     }
 

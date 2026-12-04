@@ -110,6 +110,15 @@ class digestforum {
     /** @var bool $showimmediately Whether to show replies in a qanda digestforum immediately */
     private bool $showimmediately;
 
+    /** @var bool $allowrecurring Whether users may schedule recurring posts */
+    private bool $allowrecurring;
+
+    /** @var int $recurringmininterval Forum minimum days between repeats (0 uses the site minimum) */
+    private int $recurringmininterval;
+
+    /** @var int $recurringmaxrepeats Forum maximum repeats of a recurring post (0 uses the site maximum) */
+    private int $recurringmaxrepeats;
+
     /**
      * Constructor
      *
@@ -147,6 +156,9 @@ class digestforum {
      * @param int $duedate Timestamp that represents the due date for digestforum posts
      * @param int $cutoffdate Timestamp after which digestforum posts will no longer be accepted
      * @param bool $showimmediately Whether to show replies in a qanda digestforum immediately
+     * @param bool $allowrecurring Whether users may schedule recurring posts
+     * @param int $recurringmininterval Forum minimum days between repeats (0 uses the site minimum)
+     * @param int $recurringmaxrepeats Forum maximum repeats of a recurring post (0 uses the site maximum)
      */
     public function __construct(
         context $context,
@@ -182,7 +194,10 @@ class digestforum {
         int $lockdiscussionafter,
         int $duedate,
         int $cutoffdate,
-        bool $showimmediately
+        bool $showimmediately,
+        bool $allowrecurring = true,
+        int $recurringmininterval = 0,
+        int $recurringmaxrepeats = 0
     ) {
         $this->context = $context;
         $this->coursemodule = $coursemodule;
@@ -218,6 +233,9 @@ class digestforum {
         $this->duedate = $duedate;
         $this->cutoffdate = $cutoffdate;
         $this->showimmediately = $showimmediately;
+        $this->allowrecurring = $allowrecurring;
+        $this->recurringmininterval = $recurringmininterval;
+        $this->recurringmaxrepeats = $recurringmaxrepeats;
     }
 
     /**
@@ -682,5 +700,32 @@ class digestforum {
      */
     public function get_showimmediately(): bool {
         return $this->showimmediately;
+    }
+
+    /**
+     * Whether users may schedule recurring posts in this digestforum.
+     *
+     * @return bool
+     */
+    public function get_allowrecurring(): bool {
+        return $this->allowrecurring;
+    }
+
+    /**
+     * The forum's own minimum days between repeats (0 uses the site minimum).
+     *
+     * @return int
+     */
+    public function get_recurring_min_interval(): int {
+        return $this->recurringmininterval;
+    }
+
+    /**
+     * The forum's own maximum repeats of a recurring post (0 uses the site maximum).
+     *
+     * @return int
+     */
+    public function get_recurring_max_repeats(): int {
+        return $this->recurringmaxrepeats;
     }
 }
