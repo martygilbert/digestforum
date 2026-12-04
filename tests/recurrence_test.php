@@ -697,4 +697,59 @@ final class recurrence_test extends \advanced_testcase {
         accesslib_clear_all_caches_for_unit_testing();
         $this->assertFalse(recurrence::can_schedule($data->forum->id, $data->context));
     }
+
+    /**
+     * Changing a discussion's display start moves a schedule that has not started yet.
+     */
+    public function test_moving_display_start_moves_schedule(): void {
+        global $DB;
+        $data = $this->setup_forum();
+        $now = time();
+        $start = $now + 5 * DAYSECS;
+        $DB->set_field('digestforum_discussions', 'timestart', $start, ['id' => $data->discussion->id]);
+        recurrence::create($data->discussion->id, 2, 3, recurrence::get_start_time($start), $data->author->id);
+        $this->setUser($data->author);
+        $edit = function (int $timestart) use ($data): int {
+            $post = ['id' => $data->post->id, 'itemid' => 0, 'timestart' => $timestart, 'timeend' => 0];
+            digestforum_update_post((object) $post, null);
+            return (int) recurrence::get_for_discussion($data->discussion->id)->nextrun;
+        };
+
+        // Moving the start later moves the first repeat with it.
+        $this->assertEquals($now + 12 * DAYSECS, $edit($now + 10 * DAYSECS));
+
+        // Clearing the start counts from now.
+        $this->assertEqualsWithDelta(time() + 2 * DAYSECS, $edit(0), 5);
+
+        // The post is showing, so a start in the past changes nothing.
+        $nextrun = (int) recurrence::get_for_discussion($data->discussion->id)->nextrun;
+        $this->assertEquals($nextrun, $edit($now - DAYSECS));
+
+        // Once the last repeat is queued, the schedule is left to finish.
+        $DB->set_field(recurrence::TABLE, 'repeatsleft', 0, ['discussionid' => $data->discussion->id]);
+        $this->assertEquals($nextrun, $edit($now + 3 * DAYSECS));
+    }
+
+    /**
+     * The new post form's "Last repeat" line counts the original post in the total; the edit form shows only the date.
+     */
+    public function test_last_repeat_preview_shows_total_for_new_posts(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/formslib.php');
+        $this->setAdminUser();
+        $start = time();
+        $date = recurrence::get_last_digest_date($start, 2, 3);
+
+        $mform = new \MoodleQuickForm('test', 'post', '');
+        $element = recurrence::add_last_repeat_preview($mform, 'interval', 'repeats', 2, 3, $start, true);
+        $this->assertStringContainsString(
+            get_string('recurlasttotal', 'digestforum', (object) ['date' => $date, 'total' => 4]),
+            $element->toHtml()
+        );
+
+        $mform = new \MoodleQuickForm('test', 'post', '');
+        $element = recurrence::add_last_repeat_preview($mform, 'interval', 'repeats', 2, 3, $start);
+        $this->assertStringNotContainsString('(', strip_tags($element->toHtml()));
+        $this->assertStringContainsString($date, $element->toHtml());
+    }
 }

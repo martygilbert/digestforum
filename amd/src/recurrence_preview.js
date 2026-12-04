@@ -153,7 +153,12 @@ define([], function() {
             month: 'long',
             year: 'numeric'
         }).format(new Date(digest));
-        target.textContent = date;
+        var text = date;
+        if (config.totaltext) {
+            // The original post plus its repeats.
+            text = config.totaltext.split('{date}').join(date).split('{total}').join(String(repeats + 1));
+        }
+        target.textContent = text;
     };
 
     return {

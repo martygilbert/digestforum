@@ -650,6 +650,7 @@ $string['recurenabled_help'] = 'Re-send this post in the digest a set number of 
 $string['recurinterval'] = 'Repeat every';
 $string['recurintervalinvalid'] = 'Choose an interval of at least {$a} days.';
 $string['recurlast'] = 'Last repeat';
+$string['recurlasttotal'] = '{$a->date} (appears {$a->total} times total)';
 $string['recurrence'] = 'Recurrence';
 $string['recurrencecancel'] = 'Cancel recurrence';
 $string['recurrencecancelconfirm'] = 'Stop re-sending "{$a->name}" in the digest? {$a->summary}';

@@ -242,7 +242,9 @@ class mod_digestforum_post_form extends moodleform {
                     'recurinterval',
                     'recurrepeats',
                     $mininterval,
-                    $maxrepeats
+                    $maxrepeats,
+                    null,
+                    true
                 );
                 $mform->hideIf('recurlast', 'recurenabled', 'notchecked');
             }

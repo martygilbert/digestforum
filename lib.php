@@ -3128,6 +3128,7 @@ function digestforum_update_post($newpost, $mform, $unused = null) {
     }
     $post->modified = time();
 
+    $oldtimestart = (int) $discussion->timestart;
     if (!$post->parent) {
         // Post is a discussion starter - update discussion title and times too.
         $discussion->name      = $post->subject;
@@ -3151,6 +3152,9 @@ function digestforum_update_post($newpost, $mform, $unused = null) {
     $DB->update_record('digestforum_posts', $post);
     // Note: Discussion modified time/user are intentionally not updated, to enable them to track the latest new post.
     $DB->update_record('digestforum_discussions', $discussion);
+    if (!$post->parent) {
+        \mod_digestforum\recurrence::move_for_display_start($discussion->id, $oldtimestart, (int) $discussion->timestart);
+    }
 
     digestforum_add_attachment($post, $digestforum, $cm, $mform);
 

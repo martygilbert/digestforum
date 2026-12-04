@@ -218,6 +218,34 @@ class recurrence {
     }
 
     /**
+     * Move a schedule when its discussion's display start changes.
+     *
+     * Until the post is displayed, its repeats are counted from the display start, so a new start moves them. A
+     * start that was and still is in the past leaves the schedule alone, as the post has been showing all along.
+     * Once the last repeat is queued, the schedule is left to finish.
+     *
+     * @param int $discussionid
+     * @param int $oldstart The display start before the change (0 if none).
+     * @param int $newstart The display start after the change (0 if none).
+     * @param int|null $now
+     */
+    public static function move_for_display_start(int $discussionid, int $oldstart, int $newstart, ?int $now = null): void {
+        global $DB;
+
+        $now = $now ?? time();
+        if ($oldstart == $newstart || ($oldstart <= $now && $newstart <= $now)) {
+            return;
+        }
+        $recurrence = self::get_for_discussion($discussionid);
+        if (!$recurrence || self::is_finishing($recurrence)) {
+            return;
+        }
+        $recurrence->nextrun = self::get_start_time($newstart, $now) + $recurrence->intervaldays * DAYSECS;
+        $recurrence->timemodified = $now;
+        $DB->update_record(self::TABLE, $recurrence);
+    }
+
+    /**
      * When a post queued at the given time goes out: the next digest run, as scheduled by the cron task.
      *
      * @param int $queuetime
@@ -509,6 +537,8 @@ class recurrence {
      * @param int $intervaldays Initial interval.
      * @param int $repeats Initial repeat count.
      * @param int|null $fixedstart Count from this time; null counts from now, or the form's display start if later.
+     * @param bool $showtotal Also show how many times the post appears in all, counting the original. Only right for
+     *      a new post, as nothing has been sent yet.
      * @return \HTML_QuickForm_element The added element.
      */
     public static function add_last_repeat_preview(
@@ -517,12 +547,19 @@ class recurrence {
         string $repeatsfield,
         int $intervaldays,
         int $repeats,
-        ?int $fixedstart = null
+        ?int $fixedstart = null,
+        bool $showtotal = false
     ) {
         global $PAGE;
 
         $start = $fixedstart ?? time();
         $text = self::get_last_digest_date($start, $intervaldays, $repeats);
+        $totaltext = '';
+        if ($showtotal) {
+            // The script fills in the placeholders as the fields change.
+            $totaltext = get_string('recurlasttotal', 'digestforum', (object) ['date' => '{date}', 'total' => '{total}']);
+            $text = get_string('recurlasttotal', 'digestforum', (object) ['date' => $text, 'total' => $repeats + 1]);
+        }
         $element = $mform->addElement(
             'static',
             'recurlast',
@@ -535,6 +572,7 @@ class recurrence {
             'repeatsfield' => $repeatsfield,
             'timestartfield' => $fixedstart === null ? 'timestart' : '',
             'fixedstart' => $fixedstart ?? 0,
+            'totaltext' => $totaltext,
             'now' => time(),
         ])]);
         return $element;
