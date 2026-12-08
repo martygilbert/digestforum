@@ -9,6 +9,13 @@ Modified by Marty Gilbert (martygilbert at gmail)
 ## Moodle 5.3
 Total rewrite to support Moodle 5.3. Started with the mod_forum code, and "digested" it.
 
+### User tours
+The `usertours` folder has user tours that introduce recurring posts. They are not installed
+automatically. Import each file in Site administration > Appearance > User tours > Import tour.
+
+- `recurrence_new_discussion.json`: on the forum page, points to Add discussion topic, then Advanced.
+- `recurrence_post_form.json`: on the full post form, opens the Recurrence section and explains it.
+
 ## Moodle 3.6
 CHANGE FOR DIGEST_36 - Forked the Moodle 3.6 forum code and re-digestforumed it. 
 

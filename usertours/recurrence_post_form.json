@@ -1,0 +1,40 @@
+{
+    "name": "Digest forum: recurring posts (post form)",
+    "description": "Walks through setting up a recurring post on the digest forum post form.",
+    "pathmatch": "/mod/digestforum/post.php%",
+    "enabled": "1",
+    "sortorder": "0",
+    "endtourlabel": "",
+    "configdata": "{\"placement\": \"bottom\", \"orphan\": \"0\", \"backdrop\": \"1\", \"reflex\": \"0\", \"filtervalues\": {\"accessdate\": {\"filter_accessdate\": \"tool_usertours_accountcreation\", \"filter_accessdate_range\": 7776000, \"filter_accessdate_enabled\": \"0\"}, \"category\": [], \"course\": [], \"courseformat\": [], \"role\": [], \"theme\": [], \"cssselector\": [\"#id_recurrencehdr\"]}}",
+    "displaystepnumbers": true,
+    "version": "2026120700",
+    "steps": [
+        {
+            "title": "Recurring posts",
+            "content": "<p>Recurring post options are in the <strong>Recurrence</strong> section. Click <strong>Recurrence</strong> to open it.</p>",
+            "contentformat": "1",
+            "targettype": "0",
+            "targetvalue": "#id_recurrencehdr .ftoggler",
+            "sortorder": "0",
+            "configdata": "{\"placement\": \"top\", \"reflex\": \"1\"}"
+        },
+        {
+            "title": "Repeat this post",
+            "content": "<p>Tick <strong>Repeat this post</strong> to send it again in later digests.</p>",
+            "contentformat": "1",
+            "targettype": "0",
+            "targetvalue": ".form-check:has(#id_recurenabled)",
+            "sortorder": "1",
+            "configdata": "{\"placement\": \"top\", \"reflex\": \"1\"}"
+        },
+        {
+            "title": "Choose the schedule",
+            "content": "<p><strong>Repeat every</strong> sets the number of days between digests, and <strong>Number of repeats</strong> sets how many times it goes out after the first one.</p><p><strong>Last repeat</strong> shows the date of the final digest and how many times the post appears in total.</p>",
+            "contentformat": "1",
+            "targettype": "0",
+            "targetvalue": "#id_recurrencehdrcontainer",
+            "sortorder": "2",
+            "configdata": "{\"placement\": \"top\"}"
+        }
+    ]
+}

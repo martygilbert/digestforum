@@ -1,0 +1,31 @@
+{
+    "name": "Digest forum: recurring posts",
+    "description": "Points people to the Advanced button on the new discussion form, where recurring posts are set up.",
+    "pathmatch": "/mod/digestforum/view.php%",
+    "enabled": "1",
+    "sortorder": "0",
+    "endtourlabel": "",
+    "configdata": "{\"placement\": \"bottom\", \"orphan\": \"0\", \"backdrop\": \"1\", \"reflex\": \"0\", \"filtervalues\": {\"accessdate\": {\"filter_accessdate\": \"tool_usertours_accountcreation\", \"filter_accessdate_range\": 7776000, \"filter_accessdate_enabled\": \"0\"}, \"category\": [], \"course\": [], \"courseformat\": [], \"role\": [], \"theme\": [], \"cssselector\": [\"a[href=\\\"#collapseAddForm\\\"]\"]}}",
+    "displaystepnumbers": true,
+    "version": "2026120700",
+    "steps": [
+        {
+            "title": "New: recurring posts",
+            "content": "<p>Click <strong>Add discussion topic</strong> to start a new discussion.</p>",
+            "contentformat": "1",
+            "targettype": "0",
+            "targetvalue": "a[href=\"#collapseAddForm\"]",
+            "sortorder": "0",
+            "configdata": "{\"placement\": \"bottom\", \"reflex\": \"1\"}"
+        },
+        {
+            "title": "Set up recurring posts",
+            "content": "<p>Click <strong>Advanced</strong> to set up recurring posts.</p>",
+            "contentformat": "1",
+            "targettype": "0",
+            "targetvalue": "#id_advancedadddiscussion",
+            "sortorder": "1",
+            "configdata": "{\"placement\": \"top\"}"
+        }
+    ]
+}
