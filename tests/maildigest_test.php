@@ -497,6 +497,115 @@ final class maildigest_test extends \advanced_testcase {
     }
 
     /**
+     * A digest with at least the site's minimum number of discussions starts with a table of contents
+     * that links to each of them, in order.
+     */
+    public function test_cron_digest_table_of_contents(): void {
+        global $DB;
+
+        $this->resetAfterTest(true);
+        set_config('digestforum_tocmin', 3);
+
+        $userhelper = $this->helper_setup_user_in_course();
+        $user = $userhelper->user;
+        $DB->set_field('user', 'mailformat', 1, ['id' => $user->id]);
+        $digestforum1 = $userhelper->digestforums->digestforum1;
+
+        $posts = [];
+        $names = [];
+        for ($i = 1; $i <= 3; $i++) {
+            $names[$i] = "Table of contents discussion {$i}";
+            [$discussion, $posts[]] = $this->helper_post_to_digestforum($digestforum1, $user, [
+                'mailnow' => 1,
+                'name' => $names[$i],
+            ]);
+        }
+
+        $this->queue_tasks_and_assert([(object) ['userid' => $user->id, 'digests' => 1]]);
+        $this->send_digests_and_assert($user, [$digestforum1->id => $posts]);
+
+        $messages = $this->messagesink->get_messages_by_component('mod_digestforum');
+        $this->assertCount(1, $messages);
+        $message = reset($messages);
+        $toc = get_string('digesttoc', 'digestforum');
+
+        // The HTML list links to the anchors on the discussion headings, in the order the discussions appear.
+        $html = $message->fullmessagehtml;
+        $this->assertStringContainsString($toc, $html);
+        preg_match_all('~<li[^>]*><a [^>]*href="#(digestforum-discussion-\d+)"~', $html, $links);
+        preg_match_all('~<h4 id="(digestforum-discussion-\d+)"~', $html, $headings);
+        $this->assertCount(3, $links[1]);
+        $this->assertEquals($headings[1], $links[1]);
+        foreach ($headings[1] as $anchor) {
+            $this->assertStringContainsString('<a name="' . $anchor . '"></a><h4 id="' . $anchor . '"', $html);
+        }
+        $this->assertLessThan(strpos($html, '<h4 id="'), strpos($html, $toc));
+
+        // Each discussion ends with a link back to the table of contents.
+        $this->assertStringContainsString('<a name="digestforum-toc"></a>', $html);
+        $this->assertStringContainsString('id="digestforum-toc"', $html);
+        $this->assertEquals(3, substr_count($html, 'href="#digestforum-toc"'));
+        $this->assertStringNotContainsString('digestforum-back-to-top-->', $html);
+
+        // The plain text version gets a numbered list of the same discussions, before the first discussion.
+        $text = $message->fullmessage;
+        $this->assertStringContainsString($toc, $text);
+        $tocstart = strpos($text, $toc);
+        $this->assertLessThan(strpos($text, '====='), $tocstart);
+        foreach ($names as $name) {
+            $this->assertMatchesRegularExpression('~^\d+\. ' . preg_quote($name, '~') . '$~m', substr($text, $tocstart));
+        }
+    }
+
+    /**
+     * Settings under which a digest of three discussions has no table of contents.
+     *
+     * @return array
+     */
+    public static function no_table_of_contents_provider(): array {
+        return [
+            'Fewer discussions than the minimum' => [4],
+            'Turned off' => [0],
+        ];
+    }
+
+    /**
+     * A digest with fewer discussions than the site's minimum, or with the table of contents turned off, has none.
+     *
+     * @param int $tocmin The digestforum_tocmin setting
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('no_table_of_contents_provider')]
+    public function test_cron_digest_no_table_of_contents(int $tocmin): void {
+        global $DB;
+
+        $this->resetAfterTest(true);
+        set_config('digestforum_tocmin', $tocmin);
+
+        $userhelper = $this->helper_setup_user_in_course();
+        $user = $userhelper->user;
+        $DB->set_field('user', 'mailformat', 1, ['id' => $user->id]);
+        $digestforum1 = $userhelper->digestforums->digestforum1;
+
+        $posts = [];
+        for ($i = 1; $i <= 3; $i++) {
+            [$discussion, $posts[]] = $this->helper_post_to_digestforum($digestforum1, $user, ['mailnow' => 1]);
+        }
+
+        $this->queue_tasks_and_assert([(object) ['userid' => $user->id, 'digests' => 1]]);
+        $this->send_digests_and_assert($user, [$digestforum1->id => $posts]);
+
+        $messages = $this->messagesink->get_messages_by_component('mod_digestforum');
+        $message = reset($messages);
+        $toc = get_string('digesttoc', 'digestforum');
+        $this->assertStringNotContainsString($toc, $message->fullmessage);
+        $this->assertStringNotContainsString($toc, $message->fullmessagehtml);
+        // The discussions still have their anchors, but no links back to a table of contents.
+        $this->assertEquals(3, substr_count($message->fullmessagehtml, '<h4 id="digestforum-discussion-'));
+        $this->assertStringNotContainsString('digestforum-toc', $message->fullmessagehtml);
+        $this->assertStringNotContainsString('digestforum-back-to-top', $message->fullmessagehtml);
+    }
+
+    /**
      * Plain text digests are still recorded in the tracker, but have no tracking image.
      */
     public function test_cron_digest_tracker_plaintext(): void {

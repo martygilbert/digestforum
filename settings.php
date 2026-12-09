@@ -163,6 +163,19 @@ if ($ADMIN->fulltree) {
         $options
     ));
 
+    // Smallest number of discussions for which a digest starts with a table of contents.
+    $options = [0 => get_string('never')];
+    foreach ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20] as $i) {
+        $options[$i] = $i;
+    }
+    $settings->add(new admin_setting_configselect(
+        'digestforum_tocmin',
+        get_string('digesttocmin', 'digestforum'),
+        get_string('configdigesttocmin', 'digestforum'),
+        \mod_digestforum\task\send_user_digests::DEFAULT_TOC_MIN,
+        $options
+    ));
+
     if (empty($CFG->enablerssfeeds)) {
         $options = [0 => get_string('rssglobaldisabled', 'admin')];
         $str = get_string('configenablerssfeeds', 'digestforum') . '<br />' . get_string('configenablerssfeedsdisabled2', 'admin');
