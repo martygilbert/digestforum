@@ -46,6 +46,21 @@ class send_user_digests extends \core\task\adhoc_task {
     const MAX_IMAGE_WIDTH = 540;
 
     /**
+     * @var int The default for the fewest discussions a digest needs before it starts with a table of contents.
+     */
+    const DEFAULT_TOC_MIN = 4;
+
+    /**
+     * @var string Marks where each discussion's "Back to top" link goes, until it is known whether there is a table of contents.
+     */
+    const BACK_TO_TOP_PLACEHOLDER = '<!--digestforum-back-to-top-->';
+
+    /**
+     * @var string The anchor at the table of contents, which the "Back to top" links go to.
+     */
+    const TOC_ANCHOR = 'digestforum-toc';
+
+    /**
      * @var \stdClass   A shortcut to $USER.
      */
     protected $recipient;
@@ -205,8 +220,13 @@ class send_user_digests extends \core\task\adhoc_task {
 
         $this->log_start("Composing digest for digestforum {$digestforum->id}", 1);
 
-        // Add the message headers.
+        // Add the message headers, and set them aside: the table of contents goes between them and the discussions.
         $this->add_message_header($digestforum, $digestdate);
+        $headertext = $this->notificationtext;
+        $headerhtml = $this->notificationhtml;
+        $this->notificationtext = '';
+        $this->notificationhtml = '';
+        $tocentries = [];
 
         foreach ($discussions as $discussion) {
             // Raise the time limit for each discussion.
@@ -297,6 +317,10 @@ class send_user_digests extends \core\task\adhoc_task {
                 $this->sentcount += $discussionpostcount;
                 $this->notificationtext .= $this->discussiontext;
                 $this->notificationhtml .= $this->discussionhtml;
+                $tocentries[] = (object) [
+                    'id' => $discussion->id,
+                    'name' => format_string($discussion->name, true),
+                ];
                 $this->log_finish("Added {$discussionpostcount} messages to discussion {$discussion->id}", 1);
             } else {
                 $this->log_finish("No messages found in discussion {$discussion->id} - skipped.", 1);
@@ -306,6 +330,14 @@ class send_user_digests extends \core\task\adhoc_task {
         if (!$this->sentcount) {
             $this->log_finish("No messages found to send.", 1);
             return false;
+        }
+
+        $this->notificationtext = $headertext . $this->get_toc_text($tocentries) . $this->notificationtext;
+        if ($this->allowhtml) {
+            // Each discussion links back to the table of contents, if there is one.
+            $backtotop = $this->needs_toc($tocentries) ? $this->get_back_to_top_html() : '';
+            $this->notificationhtml = $headerhtml . $this->get_toc_html($tocentries) .
+                str_replace(self::BACK_TO_TOP_PLACEHOLDER, $backtotop, $this->notificationhtml);
         }
 
         // Record the digest in the tracker, and add the tracking image so that opens can be counted.
@@ -500,6 +532,98 @@ class send_user_digests extends \core\task\adhoc_task {
     }
 
     /**
+     * Get the plain text table of contents: a numbered list of the discussions in the digest.
+     *
+     * @param   \stdClass[] $entries The discussions in the digest, with their id and formatted name
+     * @return  string Empty if the digest has too few discussions to need one
+     */
+    protected function get_toc_text(array $entries): string {
+        if (!$this->needs_toc($entries)) {
+            return '';
+        }
+
+        $text = get_string('digesttoc', 'digestforum') . "\n";
+        foreach (array_values($entries) as $i => $entry) {
+            $text .= ($i + 1) . '. ' . $entry->name . "\n";
+        }
+        return $text . "\n";
+    }
+
+    /**
+     * Get the HTML table of contents: a numbered list of links to the discussions further down the digest.
+     *
+     * Desktop Outlook may not follow links within the email, but the list still shows what the digest holds.
+     *
+     * @param   \stdClass[] $entries The discussions in the digest, with their id and formatted name
+     * @return  string Empty if the digest has too few discussions to need one
+     */
+    protected function get_toc_html(array $entries): string {
+        if (!$this->needs_toc($entries)) {
+            return '';
+        }
+
+        $items = '';
+        foreach ($entries as $entry) {
+            $items .= html_writer::tag('li', html_writer::link('#' . $this->get_discussion_anchor($entry->id), $entry->name, [
+                    'style' => 'color: #0f6cbf; text-decoration: none;',
+                ]), [
+                    'style' => 'margin: 0 0 4px 0;',
+                ]);
+        }
+
+        return html_writer::tag('a', '', ['name' => self::TOC_ANCHOR]) . html_writer::div(
+            html_writer::tag('h4', get_string('digesttoc', 'digestforum'), [
+                'style' => 'font-size: 16px; line-height: 1.3; margin: 0 0 8px 0;',
+            ]) .
+            html_writer::tag('ol', $items, ['style' => 'margin: 0 0 0 24px; padding: 0;']),
+            'digestforum-toc',
+            ['id' => self::TOC_ANCHOR, 'style' => 'margin: 0 0 8px 0;']
+        ) . html_writer::div('', '', [
+            'style' => 'border-top: 1px solid #dee2e6; margin: 8px 0;',
+        ]);
+    }
+
+    /**
+     * Get the small "Back to top" link that ends each discussion, when the digest has a table of contents.
+     *
+     * @return  string
+     */
+    protected function get_back_to_top_html(): string {
+        return html_writer::div(
+            html_writer::link('#' . self::TOC_ANCHOR, get_string('digesttocback', 'digestforum') . ' &#8593;', [
+                'style' => 'color: #6a737b; text-decoration: none;',
+            ]),
+            'digestforum-back-to-top',
+            ['style' => 'text-align: right; font-size: 12px; margin: 4px 0 0 0;']
+        );
+    }
+
+    /**
+     * Whether the digest has enough discussions to start with a table of contents.
+     *
+     * The site setting digestforum_tocmin gives the fewest discussions, and 0 turns the table of contents off.
+     *
+     * @param   \stdClass[] $entries The discussions in the digest
+     * @return  bool
+     */
+    protected function needs_toc(array $entries): bool {
+        global $CFG;
+
+        $min = (int) ($CFG->digestforum_tocmin ?? self::DEFAULT_TOC_MIN);
+        return $min > 0 && count($entries) >= $min;
+    }
+
+    /**
+     * Get the name of the anchor at the start of a discussion in the digest.
+     *
+     * @param   int     $discussionid
+     * @return  string
+     */
+    protected function get_discussion_anchor(int $discussionid): string {
+        return 'digestforum-discussion-' . $discussionid;
+    }
+
+    /**
      * Wrap the HTML body in a centred, fixed-width container, with the base font and image sizing.
      *
      * Most email clients ignore stylesheets, so styling is inline. The only exception is the image rule,
@@ -644,10 +768,14 @@ class send_user_digests extends \core\task\adhoc_task {
         $this->discussiontext .= $discussionurl->out(false) . "\n";
 
         if ($this->allowhtml) {
+            // Both id and name, so that the table of contents can link here in as many email clients as possible.
+            $anchor = $this->get_discussion_anchor($discussion->id);
+            $this->discussionhtml .= html_writer::tag('a', '', ['name' => $anchor]);
             $this->discussionhtml .= html_writer::tag('h4', html_writer::link($discussionurl, $discussionname, [
                     'target' => '_blank',
                     'style' => 'color: #0f6cbf; text-decoration: none;',
                 ]), [
+                    'id' => $anchor,
                     'style' => 'font-size: 18px; line-height: 1.3; margin: 20px 0 10px 0;',
                 ]);
             $this->discussionhtml .= '<div>';
@@ -711,6 +839,7 @@ class send_user_digests extends \core\task\adhoc_task {
     protected function add_discussion_footer($discussion) {
         // Everyone is subscribed and receives the digest, so there are no subscription or preference links.
         if ($this->allowhtml) {
+            $this->discussionhtml .= self::BACK_TO_TOP_PLACEHOLDER;
             $this->discussionhtml .= '</div>';
             $this->discussionhtml .= html_writer::div('', '', [
                     'style' => 'border-top: 1px solid #dee2e6; margin: 8px 0;',
