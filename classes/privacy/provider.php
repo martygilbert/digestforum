@@ -74,6 +74,16 @@ class provider implements
             'maildigest' => 'privacy:metadata:digestforum_digests:maildigest',
         ], 'privacy:metadata:digestforum_digests');
 
+        // The 'digestforum_tracker' table stores which user opened each digest email.
+        $items->add_database_table('digestforum_tracker', [
+            'mdluserid' => 'privacy:metadata:digestforum_tracker:mdluserid',
+            'digestforumid' => 'privacy:metadata:digestforum_tracker:digestforumid',
+            'digestdate' => 'privacy:metadata:digestforum_tracker:digestdate',
+            'numviews' => 'privacy:metadata:digestforum_tracker:numviews',
+            'firstviewed' => 'privacy:metadata:digestforum_tracker:firstviewed',
+            'lastviewed' => 'privacy:metadata:digestforum_tracker:lastviewed',
+        ], 'privacy:metadata:digestforum_tracker');
+
         // The 'digestforum_discussions' table stores the metadata about each digestforum discussion.
         $items->add_database_table('digestforum_discussions', [
             'name' => 'privacy:metadata:digestforum_discussions:name',
@@ -412,6 +422,15 @@ class provider implements
                  WHERE cm.id = :instanceid";
         $userlist->add_from_sql('userid', $sql, $params);
 
+        // Digest email opens.
+        $sql = "SELECT tracker.mdluserid
+                  FROM {course_modules} cm
+                  JOIN {modules} m ON m.id = cm.module AND m.name = :modulename
+                  JOIN {digestforum} f ON f.id = cm.instance
+                  JOIN {digestforum_tracker} tracker ON tracker.digestforumid = f.id
+                 WHERE cm.id = :instanceid";
+        $userlist->add_from_sql('userid', $sql, $params);
+
         // Forum grades.
         $sql = "SELECT fg.userid
                   FROM {course_modules} cm
@@ -658,6 +677,23 @@ class provider implements
         $params['userid'] = $userid;
         $grades = $DB->get_records_sql_menu($sql, $params);
 
+        // Digest email opens.
+        $sql = "SELECT
+                    c.id AS contextid,
+                    f.id AS digestforumid,
+                    tracker.*
+                  FROM {context} c
+                  JOIN {course_modules} cm ON cm.id = c.instanceid
+                  JOIN {digestforum} f ON f.id = cm.instance
+                  JOIN {digestforum_tracker} tracker ON tracker.digestforumid = f.id
+                 WHERE (
+                    tracker.mdluserid = :userid AND
+                    c.id {$contextsql}
+                )
+        ";
+        $params['userid'] = $userid;
+        $trackerrecords = $DB->get_records_sql($sql, $params);
+
         $sql = "SELECT
                     c.id AS contextid,
                     f.*,
@@ -700,6 +736,7 @@ class provider implements
             if (isset($grades[$digestforum->contextid])) {
                 static::export_grading_data($userid, $digestforum, $grades[$digestforum->contextid]);
             }
+            static::export_tracker_data($userid, $digestforum, $trackerrecords);
         }
         $digestforums->close();
 
@@ -1199,6 +1236,40 @@ class provider implements
     }
 
     /**
+     * Export the digest email opens recorded for a user in one digest forum.
+     *
+     * @param int $userid The user whose opens are exported
+     * @param \stdClass $digestforum The digest forum the opens belong to
+     * @param array $trackerrecords The tracker records found for this user, keyed by id
+     * @return bool Whether any data was exported
+     */
+    protected static function export_tracker_data(int $userid, \stdClass $digestforum, array $trackerrecords) {
+        global $DB;
+
+        $context = \context_module::instance($digestforum->cmid);
+        $exported = false;
+
+        foreach ($trackerrecords as $record) {
+            if ((int)$record->digestforumid !== (int)$digestforum->id) {
+                continue;
+            }
+            $data = (object) [
+                'digestdate' => $record->digestdate,
+                'numviews' => $record->numviews,
+                'firstviewed' => transform::datetime($record->firstviewed),
+                'lastviewed' => transform::datetime($record->lastviewed),
+            ];
+            writer::with_context($context)->export_data(
+                [get_string('privacy:metadata:digestforum_tracker', 'mod_digestforum')],
+                $data
+            );
+            $exported = true;
+        }
+
+        return $exported;
+    }
+
+    /**
      * Export the advanced grading data for a user's whole-forum grade.
      *
      * @param int $userid The user whose grade is exported
@@ -1319,6 +1390,7 @@ class provider implements
         $DB->delete_records('digestforum_grades', ['digestforum' => $digestforumid]);
         $DB->delete_records('digestforum_read', ['digestforumid' => $digestforumid]);
         $DB->delete_records('digestforum_digests', ['digestforum' => $digestforumid]);
+        $DB->delete_records('digestforum_tracker', ['digestforumid' => $digestforumid]);
 
         // Delete advanced grading information.
         $gradingmanager = get_grading_manager($context, 'mod_digestforum', 'digestforum');
@@ -1399,6 +1471,11 @@ class provider implements
             $DB->delete_records('digestforum_digests', [
                 'digestforum' => $digestforum->id,
                 'userid' => $userid,
+            ]);
+
+            $DB->delete_records('digestforum_tracker', [
+                'digestforumid' => $digestforum->id,
+                'mdluserid' => $userid,
             ]);
 
             // Delete all discussion items.
@@ -1515,6 +1592,11 @@ class provider implements
             $params
         );
         $DB->delete_records_select('digestforum_discussion_subs', "digestforum = :digestforumid AND userid {$userinsql}", $params);
+        $DB->delete_records_select(
+            'digestforum_tracker',
+            "digestforumid = :digestforumid AND mdluserid {$userinsql}",
+            $params
+        );
 
         // Stop re-sending these users' posts, and forget them as the last editor of other schedules.
         $indiscussions = "discussionid IN (SELECT id FROM {digestforum_discussions} WHERE digestforum = :digestforumid)";
