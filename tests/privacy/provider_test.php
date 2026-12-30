@@ -2119,4 +2119,157 @@ final class provider_test extends \core_privacy\tests\provider_testcase {
             'description' => get_string('discussionlistsortbystarterasc', 'mod_digestforum'),
         ], $preferences['digestforum_discussionlistsortorder']);
     }
+
+    /**
+     * Add a digest email open (tracker record).
+     *
+     * @param int $userid The user who opened the email
+     * @param int $digestforumid The digest forum that sent the email
+     * @param string $digestdate yyyy-mm-dd
+     * @param int $numviews Number of views
+     * @return int the tracker record id
+     */
+    protected function add_tracker_record(int $userid, int $digestforumid, string $digestdate, int $numviews = 1): int {
+        global $DB;
+
+        return $DB->insert_record('digestforum_tracker', (object) [
+            'mdluserid' => $userid,
+            'digestforumid' => $digestforumid,
+            'digestdate' => $digestdate,
+            'numviews' => $numviews,
+        ]);
+    }
+
+    /**
+     * Test that digest email opens are exported, and only for the digest forum they belong to.
+     */
+    public function test_tracker_data_exported(): void {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+
+        $digestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $cm = get_coursemodule_from_instance('digestforum', $digestforum->id);
+        $context = \context_module::instance($cm->id);
+
+        $otherdigestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $othercm = get_coursemodule_from_instance('digestforum', $otherdigestforum->id);
+        $othercontext = \context_module::instance($othercm->id);
+
+        [$user] = $this->helper_create_users($course, 1);
+
+        // The user opened digests of both digest forums.
+        $this->add_tracker_record($user->id, $digestforum->id, '2026-12-01', 2);
+        $this->add_tracker_record($user->id, $otherdigestforum->id, '2026-12-02', 1);
+
+        $this->setUser($user);
+
+        // The tracker alone makes the user appear in both contexts.
+        $contextlist = $this->get_contexts_for_userid($user->id, 'mod_digestforum');
+        $contextids = [$context->id, $othercontext->id];
+        sort($contextids);
+        $contextlistids = $contextlist->get_contextids();
+        sort($contextlistids);
+        $this->assertEquals($contextids, $contextlistids);
+
+        // Export the first digest forum: its open is exported, the other forum's is not.
+        $this->export_context_data_for_user($user->id, $context, 'mod_digestforum');
+        $writer = \core_privacy\local\request\writer::with_context($context);
+        $area = [get_string('privacy:metadata:digestforum_tracker', 'mod_digestforum')];
+        $data = $writer->get_data($area);
+        $this->assertEquals('2026-12-01', $data->digestdate);
+        $this->assertEquals(2, $data->numviews);
+
+        // Export the other digest forum.
+        $this->export_context_data_for_user($user->id, $othercontext, 'mod_digestforum');
+        $otherwriter = \core_privacy\local\request\writer::with_context($othercontext);
+        $otherdata = $otherwriter->get_data($area);
+        $this->assertEquals('2026-12-02', $otherdata->digestdate);
+        $this->assertEquals(1, $otherdata->numviews);
+    }
+
+    /**
+     * Test that a user's digest email opens are deleted with their data, and others' are kept.
+     */
+    public function test_tracker_data_deleted_for_user(): void {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+
+        $digestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $cm = get_coursemodule_from_instance('digestforum', $digestforum->id);
+        $context = \context_module::instance($cm->id);
+
+        [$user, $otheruser] = $this->helper_create_users($course, 2);
+
+        $this->add_tracker_record($user->id, $digestforum->id, '2026-12-01');
+        $this->add_tracker_record($user->id, $digestforum->id, '2026-12-02');
+        $this->add_tracker_record($otheruser->id, $digestforum->id, '2026-12-01');
+
+        $this->setUser($user);
+
+        $approvedcontextlist = new \core_privacy\tests\request\approved_contextlist(
+            \core_user::get_user($user->id),
+            'mod_digestforum',
+            [$context->id]
+        );
+        provider::delete_data_for_user($approvedcontextlist);
+
+        // The user's opens are gone; the other user's open remains.
+        $this->assertEquals(0, $DB->count_records('digestforum_tracker', ['mdluserid' => $user->id]));
+        $this->assertEquals(1, $DB->count_records('digestforum_tracker', ['mdluserid' => $otheruser->id]));
+    }
+
+    /**
+     * Test that digest email opens are deleted for the approved users only.
+     */
+    public function test_tracker_data_deleted_for_users(): void {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+
+        $digestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $cm = get_coursemodule_from_instance('digestforum', $digestforum->id);
+        $context = \context_module::instance($cm->id);
+
+        [$user, $otheruser] = $this->helper_create_users($course, 2);
+
+        $this->add_tracker_record($user->id, $digestforum->id, '2026-12-01');
+        $this->add_tracker_record($otheruser->id, $digestforum->id, '2026-12-01');
+
+        $approveduserlist = new \core_privacy\local\request\approved_userlist($context, 'mod_digestforum', [$user->id]);
+        provider::delete_data_for_users($approveduserlist);
+
+        $this->assertEquals(0, $DB->count_records('digestforum_tracker', ['mdluserid' => $user->id]));
+        $this->assertEquals(1, $DB->count_records('digestforum_tracker', ['mdluserid' => $otheruser->id]));
+    }
+
+    /**
+     * Test that all digest email opens in a context are deleted with the context.
+     */
+    public function test_tracker_data_deleted_for_all_users_in_context(): void {
+        global $DB;
+
+        $course = $this->getDataGenerator()->create_course();
+
+        $digestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $cm = get_coursemodule_from_instance('digestforum', $digestforum->id);
+        $context = \context_module::instance($cm->id);
+
+        $otherdigestforum = $this->getDataGenerator()->create_module('digestforum', ['course' => $course->id]);
+        $othercm = get_coursemodule_from_instance('digestforum', $otherdigestforum->id);
+        $othercontext = \context_module::instance($othercm->id);
+
+        [$user, $otheruser] = $this->helper_create_users($course, 2);
+
+        $this->add_tracker_record($user->id, $digestforum->id, '2026-12-01');
+        $this->add_tracker_record($otheruser->id, $digestforum->id, '2026-12-02');
+        $this->add_tracker_record($user->id, $otherdigestforum->id, '2026-12-01');
+
+        provider::delete_data_for_all_users_in_context($context);
+
+        // Every open of this digest forum is gone; the other digest forum keeps its open.
+        $this->assertEquals(0, $DB->count_records('digestforum_tracker', ['digestforumid' => $digestforum->id]));
+        $this->assertEquals(1, $DB->count_records('digestforum_tracker', ['digestforumid' => $otherdigestforum->id]));
+    }
 }
